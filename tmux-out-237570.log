@@ -1,0 +1,439 @@
+[?1049h[?1h=[H[2J[?12l[?25h[?1000l[?1002l[?1003l[?1006l[?1005l[?2004h[?2031h[?996n[?69h(B[m[?12l[?25h[?1006l[?1000l[?1002l[?1003l[1;1H[1;62r[1;62r[s[c[>c[>q]10;?\]11;?\[1;1H[?1006l[?1000l[?1002l[?1003l[?1006h[?1000h[?1002h[?2026h[?25l[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[37m[40m
+[0] 1:zsh*                                                                                       "undefined-arch" 04:39 14-Jan-26(B[m[?12l[?25h[1;1H[?2026l[?69h[?7727h[?69h(B[m[?12l[?25h[?1006l[?1000l[?1002l[?1003l[1;1H[1;62r[1;62r[s[?69h[?7727h[?69h(B[m[?12l[?25h[?1006l[?1000l[?1002l[?1003l[1;1H[1;62r[1;62r[s[?69h[?7727h[?69h(B[m[?12l[?25h[?1006l[?1000l[?1002l[?1003l[1;1H[1;62r[1;62r[s[?69h(B[m[?12l[?25h[?1006l[?1000l[?1002l[?1003l[1;1H[1;62r[1;62r[s]10;?\]11;?\[1;1H[?1006l[?1000l[?1002l[?1003l[?1006h[?1000h[?1002h[?2026h[?25l[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[37m[40m
+[0] 1:zsh*                                                                                       "undefined-arch" 04:39 14-Jan-26(B[m[?12l[?25h[1;1H[?2026l                                                                                                                                 [1;1H[?2026h[1;61r[1;1H[2;61r[60S[1;1H[K
+[36m[1mdotfiles[39m …
+[32m➜ (B[m[K[1;62r[3;3H[?2026l[?2026h[1;61r[1;1H[2;61r[60S[1;1H[K
+[36m[1mdotfiles[39m on [35m master[31m [!+?][39m …
+[32m➜ (B[m[K[1;62r[3;3H[?2026l[7m^B(B[m[3;3H[31m[1m[7m^B(B[m[90m:exit[5G(B[m[31m[1m[7m^B(B[m   [3;7H[31m[1m[7m^A(B[m[31m[1m[7m^A(B[m[31m[1md(B[m[31m[1mda(B[m[31m[1mas(B[m[31m[1msd(B[m[3;13H[31m[1ms(B[m [3;12H[31m[1ma(B[m [3;11H[31m[1md(B[m  [3;9H  [3;9H[3;7H  [3;7H[3;5H  [3;5H[90m:exit[5G(B[m[3;3H       [3Gl[32ml(B[m[32ml[90ms -la ~/.tmux.conf[4G(B[m[32mll[39m                 [5G[3;3H[32mlll(B[m[3G[31m[1mlll(B[m[3G[31m[1mll(B[m [3;3H[32mll(B[m[3;3H[32ml[39m [32ml[90ms -la ~/.tmux.conf[4G(B[m                   [3G
+                                                                                                                                 [4;1H[?2026h[1;61r[1;1H[5;61r[57S[4;1H[K
+[36m[1mdotfiles[39m …
+[31m➜ (B[m[K[1;62r[6;3H[?2026l[?2026h[1;61r[1;1H[5;61r[57S[4;1H[K
+[36m[1mdotfiles[39m on [35m master[31m [!+?][39m …
+[31m➜ (B[m[K[1;62r[6;3H[?2026lg[4mg(B[m[4mg(B[m[90mrep -E --color=auto 'vmx|svm' /proc/cpuinfo[4G(B[m[4mgh(B[m                                          [5G[6;3H[32mgh(B[m[6;3H[32mgho(B[m[3G[4mgho(B[m[4mos(B[m[4mss(B[m[3G[31m[1mghoss(B[m[6;6H[31m[1ms(B[m [3G[4mghos(B[m[4mst(B[m[4mtt(B[m[4mtu(B[m[3G[31m[1mghosttu(B[m[31m[1muy(B[m[6;9H[31m[1mu(B[m [6;8H[31m[1mt(B[m [3G[4mghostt(B[m[4mty(B[m[3G[32mghostty(B[m[32my (B[m[6;9H[32my[39m --version
+Ghostty 1.2.3-arch2[9;1HVersion
+  - version: 1.2.3-arch2
+  - channel: tip
+Build Config
+  - Zig version   : 0.14.1
+  - build mode    : builtin.OptimizeMode.ReleaseFast
+  - app runtime   : apprt.Runtime.gtk
+  - font engine   : font.main.Backend.fontconfig_freetype
+  - renderer      : renderer.generic.Renderer(renderer.OpenGL)
+  - libxev        : io_uring
+  - kernel version: 6.18.3-arch1-1
+  - desktop env   : other
+  - GTK version   :
+    build         : 4.20.2
+    runtime       : 4.20.3
+  - libadwaita    : enabled
+    build         : 1.8.1
+    runtime       : 1.8.3
+  - libX11        : enabled
+  - libwayland    : enabled
+                                                                                                                                 [29;1H[?2026h[1;61r[1;1H[30;61r[32S[29;1H[K
+[36m[1mdotfiles[39m …
+[32m➜ [1;62r[31;3H(B[m[?2026l[?2026h[K[?2026l[?2026h[1;61r[1;1H[30;61r[32S[29;1H[K
+[36m[1mdotfiles[39m on [35m master[31m [!+?][39m …
+[32m➜ (B[m[K[1;62r[31;3H[?2026l[?2026h[?25l[H                                                                                                                            [30m[43m[0/4](B[m[36m[1m[2;1Hdotfiles[39m on [35m master[31m [!+?][39m …(B[m[K[32m[1m
+➜ (B[m                   [K
+[K[36m[1m
+dotfiles[39m on [35m master[31m [!+?][39m …(B[m[K[31m[1m
+➜ (B[m[32mghostty[39m --version             [K
+Ghostty 1.2.3-arch2[K
+[K
+Version[K
+  - version: 1.2.3-arch2[K
+  - channel: tip[K
+Build Config[K
+  - Zig version   : 0.14.1[K
+  - build mode    : builtin.OptimizeMode.ReleaseFast[K
+  - app runtime   : apprt.Runtime.gtk[K
+  - font engine   : font.main.Backend.fontconfig_freetype[K
+  - renderer      : renderer.generic.Renderer(renderer.OpenGL)[K
+  - libxev        : io_uring[K
+  - kernel version: 6.18.3-arch1-1[K
+  - desktop env   : other[K
+  - GTK version   :[K
+    build         : 4.20.2[K
+    runtime       : 4.20.3[K
+  - libadwaita    : enabled[K
+    build         : 1.8.1[K
+    runtime       : 1.8.3[K
+  - libX11        : enabled[K
+  - libwayland    : enabled[5X[28;33H  [30m[43m  (B[m                            [K
+[K[36m[1m
+dotfiles[39m on [35m master[31m [!+?][39m …(B[m[K[32m[1m
+➜ (B[m[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[?12l[?25h[28;35H[?2026l[A[30m[43m                                                                                               [28;1H  - libwayland    : enabled         [27;33H(B[m [30m[43m                                                                                                [27;33H                                                                                                 [27;33H(B[m[?2026h[?25l[37m[40m[62;1H[0] 1:[tmux]*                                                                                    "undefined-arch" 04:39 14-Jan-26(B[m[?12l[?25h[27;33H[?2026l[A[30m[43m                                                                                                 [27;1H  - libX11        : enabled                                                                                                      [26;33H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m                                                                                                  [26;32H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m                                                                                                   [26;31H(B[m[?2026h[?25l[?12l[?25h[?2026l[A[30m[43m                                                                                                   [26;1H    runtime       : 1.8.3                                                                                                        [25;31H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m                                                                                                    [25;30H(B[m[?2026h[?25l[?12l[?25h[?2026l[24;29H[30m[43m                                                                                                     [25;1H    build         : 1.8.1                                                                                                        [24;29H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m                                                                                                      [24;28H(B[m[?2026h[?25l[?12l[?25h[?2026l[23;27H[30m[43m                                                                                                       [24;1H  - libadwaita    : enabled                                                                                                      [23;27H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m3                                                                                                       [23;26H(B[m[?2026h[?25l[?12l[?25h[?2026l[22;25H[30m[43m.2                                                                                                       [23;1H    runtime       : 4.20.3                                                                                                       [22;25H(B[m[?2026h[?25l[?12l[?25h[?2026l[22;23H[30m[43m20.2                                                                                                       [22;23H(B[m[?2026h[?25l[?12l[?25h[?2026l[21;22H[30m[43m                                                                                                            [22;1H    build         : 4.20.2                                                                                                       [21;22H(B[m[?2026h[?25l[?12l[?25h[?2026l[20;21H[30m[43mother                                                                                                        [21;1H  - GTK version   :                                                                                                              [20;21H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m other                                                                                                        [20;20H(B[m[?2026h[?25l[?12l[?25h[?2026l[19;19H[30m[43m: 6.18.3-arch1-1                                                                                               [20;1H  - desktop env   : other                                                                                                        [19;19H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43mn: 6.18.3-arch1-1                                                                                               [19;18H(B[m[?2026h[?25l[?12l[?25h[?2026l[18;17H[30m[43m  : io_uring                                                                                                     [19;1H  - kernel version: 6.18.3-arch1-1                                                                                               [18;17H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m   : io_uring                                                                                                     [18;16H(B[m[?2026h[?25l[?12l[?25h[?2026l[A[30m[43m   : renderer.generic.Renderer(renderer.OpenGL)                                                                   [18;1H  - libxev        : io_uring                                                                                                     [17;16H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m    : renderer.generic.Renderer(renderer.OpenGL)                                                                   [17;15H(B[m[?2026h[?25l[?12l[?25h[?2026l[A[30m[43me   : font.main.Backend.fontconfig_freetype                                                                        [17;1H  - renderer      : renderer.generic.Renderer(renderer.OpenGL)                                                                   [16;15H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43mne   : font.main.Backend.fontconfig_freetype                                                                        [16;14H(B[m[?2026h[?25l[?12l[?25h[?2026l[A[30m[43mme   : apprt.Runtime.gtk                                                                                            [16;1H  - font engine   : font.main.Backend.fontconfig_freetype                                                                        [15;14H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43mime   : apprt.Runtime.gtk                                                                                            [15;13H(B[m[?2026h[?25l[?12l[?25h[?2026l[14;12H[30m[43mode    : builtin.OptimizeMode.ReleaseFast                                                                             [15;1H  - app runtime   : apprt.Runtime.gtk                                                                                            [14;12H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43mmode    : builtin.OptimizeMode.ReleaseFast                                                                             [14;11H(B[m[A[30m[43mrsion   : 0.14.1                                                                                                       [14;1H  - build mode    : builtin.OptimizeMode.ReleaseFast                                                                             [13;11H(B[m[30m[43mersion   : 0.14.1                                                                                                       [13;10H(B[m[?2026h[?25l[?12l[?25h[?2026l[12;9H[30m[43mnfig                                                                                                                     [13;1H  - Zig version   : 0.14.1                                                                                                       [12;9H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43monfig                                                                                                                     [12;8H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43mConfig                                                                                                                     [12;7H(B[m[?2026h[?25l[?12l[?25h[?2026l[11;6H[30m[43mhannel: tip                                                                                                                 [12;1HBuild Config                                                                                                                     [11;6H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43mchannel: tip                                                                                                                 [11;5H(B[m[?2026h[?25l[?12l[?25h[?2026l[10;4H[30m[43m version: 1.2.3-arch2                                                                                                         [11;1H  - channel: tip                                                                                                                 [10;4H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m- version: 1.2.3-arch2                                                                                                         [10;3H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m - version: 1.2.3-arch2                                                                                                         [10;2H(B[m[?2026h[?25l[?12l[?25h[?2026l[A[30m[43mersion                                                                                                                          [10;1H  - version: 1.2.3-arch2                                                                                                         [9;2H(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43mVersion                                                                                                                          [9;1H(B[m[?2026h[?25l[?12l[?25h[?2026l[A[30m[43m                                                                                                                                 [9;1HVersion                                                                                                                          [8;1H(B[m[?2026h[?25l[?12l[?25h[?2026l[A[30m[43mGhostty 1.2.3-arch2                                                                                                              [8;1H                                                                                                                                 [7;1H(B[m[?2026h[?25l[?12l[?25h[?2026l[A[30m[43m➜ ghostty --version                                                                                                              [7;1HGhostty 1.2.3-arch2                                                                                                              [6;1H(B[m[?2026h[?25l[?12l[?25h[?2026l[A[30m[43mdotfiles on  master [!+?] …                                                                                                     [6;1H➜ ghostty --version                                                                                                              [5;1H(B[m[?2026h[?25l[?12l[?25h[?2026l]52;;ZG90ZmlsZXMgb24g7oKgIG1hc3RlciBbISs/XSDigKYK4p6cIGdob3N0dHkgLS12ZXJzaW9uCkdob3N0dHkgMS4yLjMtYXJjaDIKClZlcnNpb24KICAtIHZlcnNpb246IDEuMi4zLWFyY2gyCiAgLSBjaGFubmVsOiB0aXAKQnVpbGQgQ29uZmlnCiAgLSBaaWcgdmVyc2lvbiAgIDogMC4xNC4xCiAgLSBidWlsZCBtb2RlICAgIDogYnVpbHRpbi5PcHRpbWl6ZU1vZGUuUmVsZWFzZUZhc3QKICAtIGFwcCBydW50aW1lICAgOiBhcHBydC5SdW50aW1lLmd0awogIC0gZm9udCBlbmdpbmUgICA6IGZvbnQubWFpbi5CYWNrZW5kLmZvbnRjb25maWdfZnJlZXR5cGUKICAtIHJlbmRlcmVyICAgICAgOiByZW5kZXJlci5nZW5lcmljLlJlbmRlcmVyKHJlbmRlcmVyLk9wZW5HTCkKICAtIGxpYnhldiAgICAgICAgOiBpb191cmluZwogIC0ga2VybmVsIHZlcnNpb246IDYuMTguMy1hcmNoMS0xCiAgLSBkZXNrdG9wIGVudiAgIDogb3RoZXIKICAtIEdUSyB2ZXJzaW9uICAgOgogICAgYnVpbGQgICAgICAgICA6IDQuMjAuMgogICAgcnVudGltZSAgICAgICA6IDQuMjAuMwogIC0gbGliYWR3YWl0YSAgICA6IGVuYWJsZWQKICAgIGJ1aWxkICAgICAgICAgOiAxLjguMQogICAgcnVudGltZSAgICAgICA6IDEuOC4zCiAgLSBsaWJYMTEgICAgICAgIDogZW5hYmxlZAogIC0gbGlid2F5bGFuZCAgICA6IGVuYWJsZWQK[31;3H[?2026h[?25l[H[K[36m[1m
+dotfiles[39m on [35m master[31m [!+?][39m …(B[m[K[32m[1m
+➜ (B[m                   [K
+[K[36m[1m
+dotfiles[39m on [35m master[31m [!+?][39m …(B[m[K[31m[1m
+➜ (B[m[32mghostty[39m --version                           [K
+Ghostty 1.2.3-arch2[K
+[K
+Version[K
+  - version: 1.2.3-arch2[K
+  - channel: tip[K
+Build Config[K
+  - Zig version   : 0.14.1[K
+  - build mode    : builtin.OptimizeMode.ReleaseFast[K
+  - app runtime   : apprt.Runtime.gtk[K
+  - font engine   : font.main.Backend.fontconfig_freetype[K
+  - renderer      : renderer.generic.Renderer(renderer.OpenGL)[K
+  - libxev        : io_uring[K
+  - kernel version: 6.18.3-arch1-1[K
+  - desktop env   : other[K
+  - GTK version   :[K
+    build         : 4.20.2[K
+    runtime       : 4.20.3[K
+  - libadwaita    : enabled[K
+    build         : 1.8.1[K
+    runtime       : 1.8.3[K
+  - libX11        : enabled[K
+  - libwayland    : enabled[K
+[K[36m[1m
+dotfiles[39m on [35m master[31m [!+?][39m …(B[m[K[32m[1m
+➜ (B[m[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[37m[40m
+[0] 1:zsh*                                                                                       "undefined-arch" 04:39 14-Jan-26(B[m[?12l[?25h[31;3H[?2026l[?2026h[?25l[H                                                                                                                            [30m[43m[0/4](B[m[36m[1m[2;1Hdotfiles[39m on [35m master[31m [!+?][39m …(B[m[K[32m[1m
+➜ (B[m                   [K[30m[43m
+                                                                                                                                 [5;1Hd(B[m[36m[1motfiles[39m on [35m master[31m [!+?][39m …(B[m[K[31m[1m
+➜ (B[m[32mghostty[39m --version             [K
+Ghostty 1.2.3-arch2[K
+[K
+Version[K
+  - version: 1.2.3-arch2[K
+  - channel: tip[K
+Build Config[K
+  - Zig version   : 0.14.1[K
+  - build mode    : builtin.OptimizeMode.ReleaseFast[K
+  - app runtime   : apprt.Runtime.gtk[K
+  - font engine   : font.main.Backend.fontconfig_freetype[K
+  - renderer      : renderer.generic.Renderer(renderer.OpenGL)[K
+  - libxev        : io_uring[K
+  - kernel version: 6.18.3-arch1-1[K
+  - desktop env   : other[K
+  - GTK version   :[K
+    build         : 4.20.2[K
+    runtime       : 4.20.3[K
+  - libadwaita    : enabled[K
+    build         : 1.8.1[K
+    runtime       : 1.8.3[K
+  - libX11        : enabled[K
+  - libwayland    : enabled[K
+[K[36m[1m
+dotfiles[39m on [35m master[31m [!+?][39m …(B[m[K[32m[1m
+➜ (B[m[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[?12l[?25h[5d[?2026l[30m[43mdo[5;13H(B[m[35m[1m[5;28H[39m…(B[m[30m[43mdot[5;13H(B[m[35m[1m[5;28H[39m…[3G(B[m[?2026h[?25l[37m[40m[62;1H[0] 1:[tmux]*                                                                                    "undefined-arch" 04:39 14-Jan-26(B[m[?12l[?25h[5;3H[?2026l[30m[43mdotfiles on  master [!+?] …                                                                                                     [6;1H➜ gh(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m➜ ghostty --version                                                                                                              [7;1HGhostty(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43mGhostty 1.2.3-arch2                                                                                                              [8;1H                                                                                                                                 [9;1HVersion    (B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43mVersion                                                                                                                          [10;1H  - version: 1.2.3-arch2                                                                                                         [11;1H  - channel: tip (B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m  - channel: tip                                                                                                                 [12;1HBuild Config         (B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43mBuild Config                                                                                                                     [13;1H  - Zig version   : 0.14.1                                                                                                       [14;1H  - build mode    : builti(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m  - build mode    : builtin.OptimizeMode.ReleaseFast                                                                             [15;1H  - app runtime   : apprt.Runtime.gtk                                                                                            [16;1H  - font engine   : font.main.(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m  - font engine   : font.main.Backend.fontconfig_freetype                                                                        [17;1H  - renderer      : renderer.gener(B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m  - renderer      : renderer.generic.Renderer(renderer.OpenGL)                                                                   [18;1H  - libxev        : io_uring                                                                                                     [19;1H  - kernel version: 6.18.3-arch1-1   (B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m  - kernel version: 6.18.3-arch1-1                                                                                               [20;1H  - desktop env   : other              (B[m                         [20;39H[?2026h[?25l[?12l[?25h[?2026l[30m[43m  - desktop env   : other                                                                                                        [21;1H  - GTK version   :                      (B[m                       [21;41H[?2026h[?25l[?12l[?25h[?2026l[30m[43m  - GTK version   :                        (B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m  - GTK version   :                                                                                                              [22;1H    build         : 4.20.2                   (B[m                   [22;45H[?2026h[?25l[?12l[?25h[?2026l[30m[43m    build         : 4.20.2                                                                                                       [23;1H    runtime       : 4.20.3                    (B[m                  [23;46H[?2026h[?25l[?12l[?25h[?2026l[30m[43m    runtime       : 4.20.3                                                                                                       [24;1H  - libadwaita    : enabled                     (B[m                [24;48H[?2026h[?25l[?12l[?25h[?2026l[30m[43m  - libadwaita    : enabled                                                                                                      [25;1H    build         : 1.8.1                        (B[m               [25;49H[?2026h[?25l[?12l[?25h[?2026l[30m[43m    build         : 1.8.1                         (B[m[?2026h[?25l[?12l[?25h[?2026l[30m[43m    build         : 1.8.1                                                                                                        [26;1H    runtime       : 1.8.3                         (B[m              [26;50H[?2026h[?25l[?12l[?25h[?2026l[30m[43m    runtime       : 1.8.3                                                                                                        [27;1H  - libX11        : enabled                        (B[m             [27;51H[?2026h[?25l[?12l[?25h[?2026l[30m[43m  - libX11        : enabled                                                                                                      [28;1H  - libwayland    : enabled                        (B[m             [28;51H[?2026h[?25l[?12l[?25h[?2026l[30m[43m  - libwayland    : enabled                         (B[m[?2026h[?25l[?12l[?25h[?2026l[?2026h[?25l[37m[40m[62;1H[0] 1:[tmux]*                                                                                    "undefined-arch" 04:40 14-Jan-26(B[m[?12l[?25h[28;52H[?2026l[?2026h[?25l[37m[40m[62;1H[0] 1:[tmux]*                                                                                    "undefined-arch" 04:41 14-Jan-26(B[m[?12l[?25h[28;52H[?2026l[30m[43m  - libwayland    : enabled                        (B[m [28;51H[?2026h[?25l[?12l[?25h[?2026l[1;125H     [1;125H[30m[43m[0/4][2;13H(B[m[35m[1m[2;28H[39m…
+[32m➜
+(B[m                                                                                                                                 [5;1H[36m[1mdotfiles[39m on [35m master[31m [!+?][39m …(B[m                                                                                                     [6;1H[31m[1m➜ (B[m[32mghostty[39m --version                                                                                                              [7;1HGhostty 1.2.3-arch2                                                                                                              [8;1H                                                                                                                                 [9;1HVersion                                                                                                                          [10;1H  - version: 1.2.3-arch2                                                                                                         [11;1H  - channel: tip                                                                                                                 [12;1HBuild Config                                                                                                                     [13;1H  - Zig version   : 0.14.1                                                                                                       [14;1H  - build mode    : builtin.OptimizeMode.ReleaseFast                                                                             [15;1H  - app runtime   : apprt.Runtime.gtk                                                                                            [16;1H  - font engine   : font.main.Backend.fontconfig_freetype                                                                        [17;1H  - renderer      : renderer.generic.Renderer(renderer.OpenGL)                                                                   [18;1H  - libxev        : io_uring                                                                                                     [19;1H  - kernel version: 6.18.3-arch1-1                                                                                               [20;1H  - desktop env   : other                                                                                                        [21;1H  - GTK version   :                                                                                                              [22;1H    build         : 4.20.2                                                                                                       [23;1H    runtime       : 4.20.3                                                                                                       [24;1H  - libadwaita    : enabled                                                                                                      [25;1H    build         : 1.8.1                                                                                                        [26;1H    runtime       : 1.8.3                                                                                                        [27;1H  - libX11        : enabled                                                                                                      [28;1H  - libwayland    : enabled                        [30;13H[35m[1m[30;28H[39m…
+[32m➜[28;28H(B[m[?2026h[?25l[?12l[?25h[?2026l[?2026h[?25l[H[K[36m[1m
+dotfiles[39m on [35m master[31m [!+?][39m …(B[m[K[32m[1m
+➜ (B[m                   [K
+[K[36m[1m
+dotfiles[39m on [35m master[31m [!+?][39m …(B[m[K[31m[1m
+➜ (B[m[32mghostty[39m --version                           [K
+Ghostty 1.2.3-arch2[K
+[K
+Version[K
+  - version: 1.2.3-arch2[K
+  - channel: tip[K
+Build Config[K
+  - Zig version   : 0.14.1[K
+  - build mode    : builtin.OptimizeMode.ReleaseFast[K
+  - app runtime   : apprt.Runtime.gtk[K
+  - font engine   : font.main.Backend.fontconfig_freetype[K
+  - renderer      : renderer.generic.Renderer(renderer.OpenGL)[K
+  - libxev        : io_uring[K
+  - kernel version: 6.18.3-arch1-1[K
+  - desktop env   : other[K
+  - GTK version   :[K
+    build         : 4.20.2[K
+    runtime       : 4.20.3[K
+  - libadwaita    : enabled[K
+    build         : 1.8.1[K
+    runtime       : 1.8.3[K
+  - libX11        : enabled[K
+  - libwayland    : enabled[K
+[K[36m[1m
+dotfiles[39m on [35m master[31m [!+?][39m …(B[m[K[32m[1m
+➜ (B[m[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[?12l[?25h[31;3H[?2026l[?2026h[?25l[37m[40m[62;1H[0] 1:zsh*                                                                                       "undefined-arch" 04:41 14-Jan-26(B[m[?12l[?25h[31;3H[?2026li[31m[1mi(B[m cat > ~/.tmux.conf << 'EOF'
+set -g default-terminal "screen-256color"[K
+set -g default-command "/usr/bin/zsh -l"[K
+set -g prefix C-a[K
+unbind C-b[K
+set -g mouse on[K
+EOF[K[31;3H[32mcat[39m [33m>[39m [4m~/.tmux.conf(B[m [33m<<[39m [33m'EOF'
+[32mset[32;25H[33m"screen-256color"
+[32mset[33;24H[33m"/usr/bin/zsh -l"
+[32mset
+[31m[1munbind
+(B[m[32mset
+[31m[1mEOF(B[m
+                                                                                                                                 [38;1H[?2026h[1;61r[1;1H[39;61r[23S[38;1H[K
+[36m[1mdotfiles[39m …
+[32m➜ (B[m[K[1;62r[40;3H[?2026l[?2026h[1;61r[1;1H[39;61r[23S[38;1H[K
+[36m[1mdotfiles[39m on [35m master[31m [!+?][39m …
+[32m➜ [1;62r[40;3H(B[m[?2026l[?2026h[K[?2026lcat > ~/.tmux.conf << 'EOF'
+set -g default-terminal "screen-256color"[K
+set -g default-command "/usr/bin/zsh -l"[K
+set -g prefix C-a[K
+unbind C-b[K
+set -g mouse on[K
+EOF[K[40;3H[32mcat[39m [33m>[39m [4m~/.tmux.conf(B[m [33m<<[39m [33m'EOF'
+[32mset[41;25H[33m"screen-256color"
+[32mset[42;24H[33m"/usr/bin/zsh -l"
+[32mset
+[31m[1munbind
+(B[m[32mset
+[31m[1mEOF(B[m[40;3H[32mgho[39ms[33mt[39mt[4my --version(B[m          
+[K
+[K
+[K
+[K
+[K
+[K[40;20H[5G[32mostty[39m --version[3G[32mTMUX= t[39mmux -vvv new-session 2>&1 | grep -A5 -B5 "exited\|failed\|error"
+[40;3HTMUX= [32mtmux[40;31H[33m2>&[40;38H[32mgrep[40;51H[33m"exited\|failed\|error"
+(B[m[40;3Hexit                                                                   [7G[3G[32mexit(B[m[3G[32mtmux[39m new-session -s test
+tmux kill-server
+[A[32mtmux
+(B[m
+sessions should be nested with care, unset $TMUX to force

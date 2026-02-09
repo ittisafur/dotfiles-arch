@@ -1,0 +1,10 @@
+[tools]
+gcloud = "latest"
+go = "latest"
+kubectl = "latest"
+node = "22"
+pandoc = "latest"
+pnpm = "latest"
+tmux = "latest"
+usage = "latest"
+uv = "latest"
