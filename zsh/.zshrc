@@ -66,16 +66,22 @@ export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/t
 # [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
 
 # ============================================
+# DOTFILES
+# ============================================
+export DOTFILES_ZSH="$HOME/dotfiles/zsh"
+export ZSH_CONFIG="$DOTFILES_ZSH/.config/zsh"
+
+# ============================================
 # COMPLETION
 # ============================================
 autoload -Uz compinit
 compinit
 
 # Load Functions 
-plug "$HOME/.config/zsh/functions/main.zsh"
+plug "$ZSH_CONFIG/functions/main.zsh"
 
 # Load Aliases
-plug "$HOME/.config/zsh/aliases/main.zsh"
+plug "$ZSH_CONFIG/aliases/main.zsh"
 
 zstyle ':completion:*' menu select
 zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'
@@ -142,7 +148,7 @@ alias v='nvim'
 alias vim='nvim'
 
 # Config shortcuts
-alias zshrc='${EDITOR:-nvim} ~/.zshrc'
+alias zshrc='${EDITOR:-nvim} "$DOTFILES_ZSH/.zshrc"'
 alias ghosttyrc='${EDITOR:-nvim} ~/.config/ghostty/config'
 
 # Zap commands
@@ -212,7 +218,32 @@ export PATH=/home/undefined/.opencode/bin:$PATH
 
 eval "$(mise activate zsh)"
 
-# Auto-connect to Ollama GPU server on startup
-# if command -v ogpu-status &> /dev/null; then
-#     ogpu-on 2>/dev/null || true
-# fi
+
+alias claude-mem='bun "/home/undefined/.claude/plugins/cache/thedotmack/claude-mem/10.5.2/scripts/worker-service.cjs"'
+
+export AWS_PROFILE=ittisafur-aws
+export AWS_REGION=us-east-1
+
+# GCP aliases are defined in ~/.config/zsh/aliases/gcp.zsh (via dotfiles)
+
+# ============================================
+# OMARCHY SHELL INTEGRATION
+# ============================================
+export OMARCHY_PATH=$HOME/.local/share/omarchy
+export PATH=$OMARCHY_PATH/bin:$PATH
+export SUDO_EDITOR="$EDITOR"
+export BAT_THEME=ansi
+source $OMARCHY_PATH/default/bash/aliases
+for f in $OMARCHY_PATH/default/bash/fns/*; do source "$f"; done
+
+
+# pnpm
+export PNPM_HOME="/home/undefined/.local/share/pnpm"
+case ":$PATH:" in
+  *":$PNPM_HOME:"*) ;;
+  *) export PATH="$PNPM_HOME:$PATH" ;;
+esac
+# pnpm end
+
+# Resend CLI
+export PATH="$HOME/.resend/bin:$PATH"

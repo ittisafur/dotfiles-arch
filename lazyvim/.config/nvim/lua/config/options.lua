@@ -19,6 +19,10 @@ opt.mouse = "a"
 -- Buffer handling
 opt.hidden = true
 
+-- Neo-tree opens via Lua nvim_cmd. A leftover swap file raises E325 ATTENTION,
+-- which becomes E5108 instead of the interactive recover dialog.
+opt.shortmess:append({ A = true })
+
 -- Folding (your preference: indent-based)
 opt.foldmethod = "indent"
 opt.foldlevelstart = 99

@@ -1,7 +1,6 @@
 
-for file in $HOME/.config/zsh/functions/*; do
-  if [ "$file" != "$HOME/.config/zsh/functions/main.zsh" ]; then
+for file in $ZSH_CONFIG/functions/*; do
+  if [ "$file" != "$ZSH_CONFIG/functions/main.zsh" ]; then
     source "$file"
   fi
 done
-

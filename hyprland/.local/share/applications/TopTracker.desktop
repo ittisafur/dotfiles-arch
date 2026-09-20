@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=TopTracker
+GenericName=Time Tracking Application
+Comment=Time tracking for remote teams and freelancers
+Exec=toptracker
+Icon=/home/undefined/.local/share/applications/icons/TopTracker.png
+Terminal=false
+Categories=Office;
+Keywords=toptracker;time;track;work;freelance
+StartupWMClass=TopTracker
+StartupNotify=true

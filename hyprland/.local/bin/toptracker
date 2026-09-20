@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Bundled Qt lives under /opt/toptracker. Force xcb so screenshot capture
+# does not hit BadAccess on Hyprland/Wayland.
+export XDG_CURRENT_DESKTOP=GNOME
+export QT_QPA_PLATFORM=xcb
+export LD_LIBRARY_PATH="/opt/toptracker/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+cd /opt/toptracker/bin || exit 1
+exec ./TopTracker "$@"
