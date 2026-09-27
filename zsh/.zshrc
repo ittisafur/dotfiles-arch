@@ -229,8 +229,15 @@ export AWS_REGION=us-east-1
 # ============================================
 # OMARCHY SHELL INTEGRATION
 # ============================================
-export OMARCHY_PATH=$HOME/.local/share/omarchy
-export PATH=$OMARCHY_PATH/bin:$PATH
+# Quattro package path. Do not point this at ~/.local/share/omarchy —
+# that is only a symlink, and omarchy-update-dev treats any other value
+# as a git checkout.
+if [[ -f /etc/omarchy.conf ]]; then
+  source /etc/omarchy.conf
+  export OMARCHY_PATH="${OMARCHY_PATH:-/usr/share/omarchy}"
+else
+  export OMARCHY_PATH=/usr/share/omarchy
+fi
 export SUDO_EDITOR="$EDITOR"
 export BAT_THEME=ansi
 source $OMARCHY_PATH/default/bash/aliases

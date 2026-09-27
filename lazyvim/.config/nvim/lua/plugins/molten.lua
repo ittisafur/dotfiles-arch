@@ -52,6 +52,65 @@ local function toggle_virt_text()
   )
 end
 
+local function ensure_notebook_json(path)
+  if vim.fn.filereadable(path) ~= 1 then
+    return
+  end
+
+  local stat = vim.uv.fs_stat(path)
+  if not stat then
+    return
+  end
+
+  if stat.size == 0 then
+    local template = {
+      "{",
+      '  "cells": [],',
+      '  "metadata": {',
+      '    "kernelspec": {',
+      '      "display_name": "Python 3",',
+      '      "language": "python",',
+      '      "name": "python3"',
+      "    }",
+      "  },",
+      '  "nbformat": 4,',
+      '  "nbformat_minor": 5',
+      "}",
+    }
+    vim.fn.writefile(template, path)
+    return
+  end
+
+  local raw = table.concat(vim.fn.readfile(path), "\n")
+  local ok = pcall(vim.json.decode, raw)
+  if not ok then
+    local backup = path .. ".broken-" .. os.date("%Y%m%d-%H%M%S")
+    vim.fn.rename(path, backup)
+    local template = {
+      "{",
+      '  "cells": [],',
+      '  "metadata": {',
+      '    "kernelspec": {',
+      '      "display_name": "Python 3",',
+      '      "language": "python",',
+      '      "name": "python3"',
+      "    }",
+      "  },",
+      '  "nbformat": 4,',
+      '  "nbformat_minor": 5',
+      "}",
+    }
+    vim.fn.writefile(template, path)
+    vim.schedule(function()
+      vim.notify(
+        "Invalid notebook JSON repaired. Backup: " .. backup,
+        vim.log.levels.WARN,
+        { title = "jupytext guard" }
+      )
+    end)
+  end
+end
+
 return {
   -- ============================================================================
   -- Jupytext: Convert .ipynb <-> Python (percent format with # %% markers)
@@ -64,11 +123,59 @@ return {
       vim.fn.system({ pip, "install", "--upgrade", "jupytext", "-q" })
     end,
     config = function()
+      vim.api.nvim_create_autocmd("BufReadCmd", {
+        pattern = "*.ipynb",
+        group = vim.api.nvim_create_augroup("jupytext-guard", { clear = true }),
+        callback = function(ev)
+          ensure_notebook_json(ev.match)
+        end,
+      })
+
       require("jupytext").setup({
         style = "percent",
         output_extension = "auto",
         force_ft = "python",
       })
+
+      -- Keep notebook files valid so jupytext can always parse them.
+      vim.api.nvim_create_autocmd("BufNewFile", {
+        pattern = "*.ipynb",
+        callback = function(ev)
+          if vim.api.nvim_buf_line_count(ev.buf) == 1 and vim.fn.getline(1) == "" then
+            local template = {
+              "{",
+              '  "cells": [],',
+              '  "metadata": {',
+              '    "kernelspec": {',
+              '      "display_name": "Python 3",',
+              '      "language": "python",',
+              '      "name": "python3"',
+              "    }",
+              "  },",
+              '  "nbformat": 4,',
+              '  "nbformat_minor": 5',
+              "}",
+            }
+            vim.api.nvim_buf_set_lines(ev.buf, 0, -1, false, template)
+          end
+        end,
+      })
+
+      vim.api.nvim_create_autocmd("FileType", {
+        pattern = "python",
+        callback = function(ev)
+          local name = vim.api.nvim_buf_get_name(ev.buf)
+          if vim.endswith(name, ".ipynb") then
+            vim.schedule(function()
+              local pyright = vim.lsp.get_clients({ bufnr = ev.buf, name = "pyright" })
+              if #pyright == 0 then
+                pcall(vim.cmd, "LspStart pyright")
+              end
+            end)
+          end
+        end,
+      })
+
     end,
   },
 

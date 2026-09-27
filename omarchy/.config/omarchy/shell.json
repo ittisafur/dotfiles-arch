@@ -1,0 +1,93 @@
+{
+  "bar": {
+    "centerAnchor": "omarchy.clock",
+    "layout": {
+      "center": [
+        {
+          "id": "omarchy.indicators"
+        },
+        {
+          "id": "omarchy.clock",
+          "format": "dddd h:mm AP",
+          "formatAlt": "d MMMM 'W'ww yyyy",
+          "verticalFormat": "h\n—\nmm\nAP",
+          "birthYear": 1997,
+          "lifeExpectancy": 90
+        },
+        {
+          "id": "omarchy.keyboard-layout"
+        },
+        {
+          "id": "omarchy.weather"
+        },
+        {
+          "id": "omarchy.system-update"
+        }
+      ],
+      "left": [
+        {
+          "id": "omarchy.menu"
+        },
+        {
+          "id": "omarchy.workspaces"
+        }
+      ],
+      "right": [
+        {
+          "id": "omarchy.tray"
+        },
+        {
+          "exec": "~/.config/omarchy/bar/scripts/warp-status.sh",
+          "id": "warp",
+          "interval": 5,
+          "onClick": "~/.config/omarchy/bar/scripts/warp-toggle.sh",
+          "onRightClick": "xdg-open https://one.dash.cloudflare.com/",
+          "type": "command"
+        },
+        {
+          "id": "omarchy.tailscale"
+        },
+        {
+          "id": "omarchy.agents"
+        },
+        {
+          "id": "omarchy.bluetooth"
+        },
+        {
+          "id": "omarchy.network"
+        },
+        {
+          "id": "omarchy.audio"
+        },
+        {
+          "exec": "~/.config/omarchy/bar/scripts/cpu-status.sh",
+          "id": "cpu",
+          "interval": 5,
+          "onClick": "omarchy-launch-or-focus-tui btop",
+          "type": "command"
+        },
+        {
+          "exec": "~/.config/omarchy/bar/scripts/ram-status.sh",
+          "id": "ram",
+          "interval": 5,
+          "onClick": "omarchy-launch-or-focus-tui btop",
+          "type": "command"
+        },
+        {
+          "id": "omarchy.monitor"
+        },
+        {
+          "id": "omarchy.power"
+        }
+      ]
+    },
+    "position": "top",
+    "transparent": false
+  },
+  "idle": {
+    "lock": 300,
+    "screensaver": 150
+  },
+  "plugins": [],
+  "version": 1
+}

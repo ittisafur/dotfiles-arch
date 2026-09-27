@@ -1,0 +1,7 @@
+#!/bin/bash
+set -eu
+if warp-cli status 2>/dev/null | grep -q Connected; then
+  warp-cli disconnect
+else
+  warp-cli connect
+fi

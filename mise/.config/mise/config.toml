@@ -1,6 +1,9 @@
 [tools]
 bun = "latest"
+claude = "latest"
+codex = "latest"
 gcloud = "latest"
+gh = "latest"
 go = "latest"
 kubectl = "latest"
 node = "24.16"
@@ -16,3 +19,6 @@ usage = "latest"
 uv = "latest"
 vercel = "latest"
 wrangler = "latest"
+
+[settings.upgrade]
+auto_prune = false
