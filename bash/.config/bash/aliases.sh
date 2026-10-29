@@ -25,3 +25,13 @@ alias NextGen='cd "$HOME/Works/NextGen"'
 # Weather unit toggle helper
 alias weather-f='weather-unit-toggle imperial'
 alias weather-c='weather-unit-toggle metric'
+
+# Input method
+alias bn='im-toggle bn'
+alias en='im-toggle en'
+
+# Claude-Mem worker UI
+alias claude-mem-ui='xdg-open http://127.0.0.1:37700'
+
+# Local Postgres
+alias pg='psql -h 127.0.0.1 -U postgres'

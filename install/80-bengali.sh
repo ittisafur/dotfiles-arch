@@ -1,6 +1,5 @@
 # shellcheck shell=sh
-# Phonetic Bengali via OpenBangla + fcitx5 (ki koro -> কি করো).
-# XKB Probhat is a fixed keymap, not phonetic — removed from hypr input.lua.
+# Phonetic Bengali via OpenBangla + fcitx5, with English toggle (im-toggle).
 
 install_bengali() {
   need_cmd omarchy
@@ -17,38 +16,74 @@ install_bengali() {
     log "OpenBangla present"
   else
     log "installing OpenBangla (fcitx5)"
-    # Prefer fcitx5-openbangla-git; falls back to openbangla-keyboard package set.
     if ! omarchy pkg aur add fcitx5-openbangla-git; then
       warn "fcitx5-openbangla-git failed; trying openbangla-keyboard"
       omarchy pkg aur add openbangla-keyboard || \
-        warn "OpenBangla AUR install failed — install fcitx5-openbangla-git manually"
+        warn "OpenBangla AUR install failed"
     fi
   fi
 
-  # Session env for fcitx5 (Omarchy/Hyprland)
-  _env="$HOME/.config/hypr/hyprland.lua"
-  # Prefer user env file Omarchy documents — use ~/.config/environment.d
   ensure_dir "$HOME/.config/environment.d"
-  _im="$HOME/.config/environment.d/fcitx5.conf"
-  if [ ! -f "$_im" ]; then
-    log "writing $_im"
-    cat >"$_im" <<'EOF'
+  _imenv="$HOME/.config/environment.d/fcitx5.conf"
+  if [ ! -f "$_imenv" ]; then
+    log "writing $_imenv"
+    cat >"$_imenv" <<'EOF'
 GTK_IM_MODULE=fcitx
 QT_IM_MODULE=fcitx
 XMODIFIERS=@im=fcitx
 SDL_IM_MODULE=fcitx
 EOF
-  else
-    log "fcitx5 environment.d present"
   fi
 
-  # Autostart fcitx5 if not already launched by Omarchy
+  # Persist US + OpenBangla in the fcitx5 profile (survives restarts)
+  ensure_dir "$HOME/.config/fcitx5"
+  cat >"$HOME/.config/fcitx5/profile" <<'EOF'
+[Groups/0]
+Name=Default
+Default Layout=us
+DefaultIM=keyboard-us
+
+[Groups/0/Items/0]
+Name=keyboard-us
+
+[Groups/0/Items/1]
+Name=openbangla
+
+[GroupOrder]
+0=Default
+EOF
+  log "wrote fcitx5 profile (keyboard-us + openbangla)"
+
+  cat >"$HOME/.config/fcitx5/config" <<'EOF'
+[Hotkey]
+EnumerateWithTriggerKeys=True
+TriggerKeys=Control+space
+
+[Behavior]
+ActiveByDefault=False
+ShareInputState=No
+EOF
+
   _as="$HOME/.config/hypr/autostart.lua"
   if [ -f "$_as" ] && ! grep -Fq 'fcitx5' "$_as"; then
     log "adding fcitx5 to autostart.lua"
-    printf '\no.launch_on_start("fcitx5 -d")\n' >>"$_as"
+    printf '\no.launch_on_start("fcitx5 -d --disable=notificationitem")\n' >>"$_as"
   fi
 
-  log "Bengali: enable OpenBangla in fcitx5-configtool (Addons → OpenBangla)."
-  log "Type phonetically after switching IM (usually Ctrl+Space)."
+  # Reload/start fcitx5 so profile applies now
+  if command -v fcitx5-remote >/dev/null 2>&1; then
+    pkill fcitx5 >/dev/null 2>&1 || true
+    sleep 1
+    fcitx5 -d --disable=notificationitem >/dev/null 2>&1 || true
+    sleep 1
+    fcitx5-remote -r >/dev/null 2>&1 || true
+  fi
+
+  if [ -x "$HOME/.local/bin/im-toggle" ]; then
+    log "im-toggle ready — SUPER+SHIFT+I or: im-toggle / Ctrl+Space"
+  else
+    warn "im-toggle missing — re-stow bin package"
+  fi
+
+  log "Bangla: OpenBangla phonetic (ki koro → কি করো). Toggle: SUPER+SHIFT+I"
 }

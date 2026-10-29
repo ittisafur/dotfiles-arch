@@ -24,6 +24,9 @@ Stock Omarchy `hyprland.lua` is left in place; the installer appends the persona
 | `SUPER + SHIFT + ALT + D` | Discord |
 | `SUPER + SHIFT + R` | WARP toggle |
 | `SUPER + SHIFT + U` | Weather °C/°F |
+| `SUPER + SHIFT + I` | Bangla / English toggle |
 | `SUPER + K` | Full keybindings menu |
+
+Also: `Ctrl+Space` cycles fcitx5; `im-toggle` / `bn` / `en` in the shell.
 
 Legacy `.conf` overlays live under `archive/conf/` (not stowed).

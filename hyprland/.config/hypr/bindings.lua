@@ -53,3 +53,6 @@ o.bind("SUPER + SHIFT + R", "WARP toggle", "~/.config/omarchy/bar/scripts/warp-t
 
 -- Weather °C / °F
 o.bind("SUPER + SHIFT + U", "Weather unit toggle", "weather-unit-toggle")
+
+-- Bangla (OpenBangla) <-> English (US)
+o.bind("SUPER + SHIFT + I", "Input: Bangla/English", "im-toggle")

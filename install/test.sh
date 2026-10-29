@@ -170,6 +170,38 @@ else
   bad "docker.service not active"
 fi
 
+check_cmd im-toggle
+if grep -Fq 'im-toggle' "$HOME/.config/hypr/bindings.lua" 2>/dev/null; then
+  ok "bindings include im-toggle"
+else
+  bad "bindings missing Bangla/English toggle"
+fi
+
+if grep -Fq 'openbangla' "$HOME/.config/fcitx5/profile" 2>/dev/null; then
+  ok "fcitx5 profile has openbangla"
+else
+  bad "fcitx5 profile missing openbangla"
+fi
+
+if command -v claude-mem >/dev/null 2>&1 || [ -x "$HOME/.local/bin/claude-mem" ]; then
+  ok "claude-mem launcher"
+else
+  bad "claude-mem missing"
+fi
+
+if command -v psql >/dev/null 2>&1; then
+  ok "cmd psql"
+else
+  bad "cmd missing: psql"
+fi
+
+if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx postgres18 || \
+  sudo docker ps --format '{{.Names}}' 2>/dev/null | grep -qx postgres18; then
+  ok "postgres18 container running"
+else
+  bad "postgres18 container not running"
+fi
+
 if [ "$fail" -ne 0 ]; then
   printf '\n%s\n' "tests FAILED"
   exit 1

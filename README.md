@@ -44,4 +44,8 @@ Put secrets in **`~/.env`** or **`~/.tokens/`** only. Never commit them. See `.e
 
 Docker (service + optional sudoless group with `FORCE=1`), OpenJDK, Rust, Go, lazygit, lazydocker, default terminal **foot**.
 
-Bengali phonetic: OpenBangla via fcitx5 (`ki koro` → কি করো). Not XKB Probhat.
+## Claude-Mem / Postgres / Bangla
+
+- **Claude-Mem**: `install/85-claude-mem.sh` — Cursor + Claude Code, worker at http://127.0.0.1:37700
+- **Postgres**: `install/90-postgres.sh` — Docker `postgres18` + `psql`/`pgcli` (`DATABASE_URL` in `~/.env`)
+- **Bangla/English**: `SUPER + SHIFT + I` or `im-toggle` / `bn` / `en` (OpenBangla phonetic; also `Ctrl+Space`)

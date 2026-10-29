@@ -1,0 +1,74 @@
+#!/bin/sh
+# Toggle Bangla (OpenBangla phonetic) <-> English (US) via fcitx5.
+# Usage: im-toggle [en|bn|toggle]
+# Super+SHIFT+I binding calls this with no args (toggle).
+
+set -eu
+
+EN_IM=keyboard-us
+BN_IM=openbangla
+
+need_fcitx() {
+  if ! command -v fcitx5-remote >/dev/null 2>&1; then
+    printf 'fcitx5-remote missing\n' >&2
+    exit 1
+  fi
+  if ! fcitx5-remote --check >/dev/null 2>&1; then
+    # Try start once
+    if command -v fcitx5 >/dev/null 2>&1; then
+      fcitx5 -d --disable=notificationitem >/dev/null 2>&1 || true
+      sleep 1
+    fi
+  fi
+}
+
+notify() {
+  _msg=$1
+  if command -v omarchy-notification-send >/dev/null 2>&1; then
+    omarchy-notification-send -g  "$_msg" >/dev/null 2>&1 || true
+  elif command -v notify-send >/dev/null 2>&1; then
+    notify-send -a im-toggle "$_msg" >/dev/null 2>&1 || true
+  fi
+  printf '%s\n' "$_msg"
+}
+
+set_im() {
+  fcitx5-remote -s "$1" >/dev/null 2>&1 || true
+  # Activate IM engine (state 2) when selecting Bangla; leave English inactive-ready
+  case "$1" in
+    "$BN_IM") fcitx5-remote -o >/dev/null 2>&1 || true ;;
+    *) fcitx5-remote -c >/dev/null 2>&1 || true ;;
+  esac
+}
+
+need_fcitx
+
+mode=${1:-toggle}
+cur=$(fcitx5-remote -n 2>/dev/null || printf '%s\n' "$EN_IM")
+
+case "$mode" in
+  en|english|us)
+    set_im "$EN_IM"
+    notify "English (US)"
+    ;;
+  bn|bangla|bd|বাংলা)
+    set_im "$BN_IM"
+    notify "Bangla (OpenBangla phonetic)"
+    ;;
+  toggle|"")
+    case "$cur" in
+      "$BN_IM")
+        set_im "$EN_IM"
+        notify "English (US)"
+        ;;
+      *)
+        set_im "$BN_IM"
+        notify "Bangla (OpenBangla phonetic)"
+        ;;
+    esac
+    ;;
+  *)
+    printf 'usage: im-toggle [en|bn|toggle]\n' >&2
+    exit 1
+    ;;
+esac

@@ -11,7 +11,7 @@ node = "24"
 pandoc = "latest"
 pnpm = "latest"
 python = "3.13"
-railway = { version = "latest", exe = "railway" }
+railway = "latest"
 rust = "latest"
 supabase = "latest"
 terraform = "latest"

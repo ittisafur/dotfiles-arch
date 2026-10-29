@@ -1,11 +1,10 @@
 #!/bin/sh
 # Omarchy fresh-install bootstrap for ~/dotfiles (dotfiles-arch).
 # Usage:
-#   ./install/main.sh
+#   FORCE=1 ./install/main.sh
 #   SKIP="apps bengali" ./install/main.sh
-#   FORCE=1 ./install/main.sh   # non-interactive; enables sudoless docker group
 #
-# Modules: deps dirs dotfiles hypr bar tokens apps bash bengali
+# Modules: deps dirs dotfiles hypr bar tokens apps bash bengali claude-mem postgres
 
 set -eu
 
@@ -35,6 +34,10 @@ export DOTFILES_ROOT INSTALL_DIR
 . "$INSTALL_DIR/70-bash.sh"
 # shellcheck disable=SC1091
 . "$INSTALL_DIR/80-bengali.sh"
+# shellcheck disable=SC1091
+. "$INSTALL_DIR/85-claude-mem.sh"
+# shellcheck disable=SC1091
+. "$INSTALL_DIR/90-postgres.sh"
 
 log "DOTFILES_ROOT=$DOTFILES_ROOT"
 log "SKIP=${SKIP:-<none>}"
@@ -49,6 +52,8 @@ if ! should_skip apps; then log "==> apps"; install_apps; else log "skip: apps";
 if ! should_skip devtools; then log "==> devtools"; install_devtools; else log "skip: devtools"; fi
 if ! should_skip bash; then log "==> bash"; install_bash; else log "skip: bash"; fi
 if ! should_skip bengali; then log "==> bengali"; install_bengali; else log "skip: bengali"; fi
+if ! should_skip claude-mem; then log "==> claude-mem"; install_claude_mem; else log "skip: claude-mem"; fi
+if ! should_skip postgres; then log "==> postgres"; install_postgres; else log "skip: postgres"; fi
 
 log "bootstrap complete"
-log "next: ./install/test.sh ; edit ~/.env ; token-set <name>"
+log "next: ./install/test.sh ; edit ~/.env ; SUPER+SHIFT+I for Bangla/English"

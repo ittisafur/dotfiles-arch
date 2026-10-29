@@ -22,7 +22,9 @@ FORCE=1 ./install/main.sh
 | `apps` | Beekeeper, WARP, Mailspring, Slack, Postman, aws/gcloud, webapps |
 | `devtools` | Docker, OpenJDK, Rust, Go, lazygit, lazydocker, **foot** default |
 | `bash` | Personal bash layer in `~/.bashrc` |
-| `bengali` | OpenBangla + fcitx5 phonetic IM |
+| `bengali` | OpenBangla + fcitx5; `im-toggle` / `SUPER+SHIFT+I` |
+| `claude-mem` | Claude-Mem for Cursor + Claude Code (local provider) |
+| `postgres` | Docker Postgres 18 + `psql` / optional `pgcli` |
 
 ```sh
 SKIP="apps bengali" ./install/main.sh
