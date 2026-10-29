@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Oracle MySQL 8.4 CLI via the running mysql8 container (true MySQL, not MariaDB).
+set -euo pipefail
+if [ -r "$HOME/.env" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$HOME/.env"
+  set +a
+fi
+USER_NAME="${MYSQL_USER:-undefined}"
+PASS="${MYSQL_PASSWORD:-password}"
+DB="${MYSQL_DATABASE:-undefined}"
+
+if docker info >/dev/null 2>&1; then
+  DOCKER=(docker)
+else
+  DOCKER=(sudo docker)
+fi
+
+if ! "${DOCKER[@]}" ps --format '{{.Names}}' | grep -qx mysql8; then
+  echo "mysql8 container is not running" >&2
+  exit 1
+fi
+
+if [ -t 0 ] && [ -t 1 ]; then
+  exec "${DOCKER[@]}" exec -it mysql8 mysql -u"$USER_NAME" -p"$PASS" --database="$DB" "$@"
+fi
+exec "${DOCKER[@]}" exec -i mysql8 mysql -u"$USER_NAME" -p"$PASS" --database="$DB" "$@"

@@ -59,11 +59,29 @@ install_mysql() {
   need_cmd docker
   _load_env
 
-  # Client only — server runs in Docker (mysql:8)
-  if command -v mysql >/dev/null 2>&1; then
-    log "mysql client present"
+  # Real MySQL-protocol client (NOT MariaDB — causes socket/auth collisions)
+  if command -v mysql >/dev/null 2>&1 && mysql --version 2>&1 | grep -qi mariadb; then
+    warn "MariaDB mysql client detected — remove it and install percona-server-clients"
+  fi
+  if ! command -v mysql >/dev/null 2>&1; then
+    _repo_add percona-server-clients || warn "percona-server-clients missing"
   else
-    _repo_add mariadb-clients || warn "mariadb-clients missing"
+    log "mysql client: $(mysql --version 2>/dev/null | head -n1)"
+  fi
+  # Default TCP client config (bare `mysql` must not use /run/mysqld socket)
+  if [ ! -f "$HOME/.my.cnf" ]; then
+    cat >"$HOME/.my.cnf" <<EOF
+[client]
+host=127.0.0.1
+port=3306
+user=${MYSQL_USER:-undefined}
+password=${MYSQL_PASSWORD}
+
+[mysql]
+database=${MYSQL_DATABASE:-undefined}
+EOF
+    chmod 600 "$HOME/.my.cnf"
+    log "wrote ~/.my.cnf (TCP → Docker MySQL)"
   fi
 
   _compose_file="$DOTFILES_ROOT/devtools/mysql/docker-compose.yml"

@@ -325,15 +325,22 @@ else
 fi
 if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx mysql8 || \
   sudo -n docker ps --format '{{.Names}}' 2>/dev/null | grep -qx mysql8 || \
-  command -v mysql >/dev/null 2>&1 && mysqladmin --protocol=tcp -h127.0.0.1 ping >/dev/null 2>&1; then
+  (command -v ss >/dev/null 2>&1 && ss -ltn | grep -q ':3306'); then
   ok "mysql8 running"
 else
-  # soft: allow pg_isready-style via port
-  if command -v ss >/dev/null 2>&1 && ss -ltn | grep -q ':3306'; then
-    ok "mysql listening on 3306"
-  else
-    bad "mysql8 not reachable"
-  fi
+  bad "mysql8 not reachable"
+fi
+if command -v mysql >/dev/null 2>&1 && mysql --version 2>&1 | grep -qi mariadb; then
+  bad "mysql client is MariaDB — install percona-server-clients instead"
+elif command -v mysql >/dev/null 2>&1; then
+  ok "mysql client is not MariaDB ($(mysql --version 2>/dev/null | head -n1))"
+else
+  bad "mysql client missing"
+fi
+if [ -f "$HOME/.my.cnf" ] && grep -q 'host=127.0.0.1' "$HOME/.my.cnf"; then
+  ok "~/.my.cnf uses TCP 127.0.0.1"
+else
+  bad "~/.my.cnf missing TCP host (bare mysql would hit local socket)"
 fi
 if command -v bw >/dev/null 2>&1; then
   ok "cmd bw"
