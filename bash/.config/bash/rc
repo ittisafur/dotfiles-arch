@@ -12,7 +12,14 @@ if command -v mise >/dev/null 2>&1; then
   eval "$(mise activate bash)"
 fi
 
-# Tokens / secrets
+# Secrets: machine-local ~/.env first (KEY=value), then ~/.tokens exports.
+# Never commit ~/.env or exports.sh — see .env.example in the repo.
+if [ -r "$HOME/.env" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$HOME/.env"
+  set +a
+fi
 # shellcheck disable=SC1090
 [ -r "$HOME/.config/bash/exports.sh" ] && . "$HOME/.config/bash/exports.sh"
 

@@ -120,6 +120,50 @@ else
   printf 'warn- weather.json not set yet (run weather-unit-toggle)\n'
 fi
 
+# Devtools / dirs / secrets layout
+for c in docker foot lazygit lazydocker java rustc go; do
+  if command -v "$c" >/dev/null 2>&1; then
+    ok "cmd $c"
+  else
+    bad "cmd missing: $c"
+  fi
+done
+
+if [ "$(omarchy-default-terminal 2>/dev/null || true)" = "foot" ] ||
+  grep -q 'foot.desktop' "$HOME/.config/xdg-terminals.list" 2>/dev/null; then
+  ok "default terminal foot"
+else
+  bad "default terminal is not foot"
+fi
+
+for d in Works Projects .tokens .config/bash; do
+  if [ -d "$HOME/$d" ]; then
+    ok "dir $HOME/$d"
+  else
+    bad "missing dir: $HOME/$d"
+  fi
+done
+
+if [ -f "$HOME/.env" ]; then
+  ok "file ~/.env (local secrets)"
+else
+  bad "missing ~/.env"
+fi
+
+if git -C "$DOTFILES_ROOT" check-ignore -q .env 2>/dev/null || \
+  git -C "$DOTFILES_ROOT" check-ignore -q "$HOME/.env" 2>/dev/null || \
+  grep -qE '^\.env$' "$DOTFILES_ROOT/.gitignore"; then
+  ok ".env gitignored in repo"
+else
+  bad ".env not covered by gitignore"
+fi
+
+if systemctl is-active docker >/dev/null 2>&1; then
+  ok "docker.service active"
+else
+  bad "docker.service not active"
+fi
+
 if [ "$fail" -ne 0 ]; then
   printf '\n%s\n' "tests FAILED"
   exit 1

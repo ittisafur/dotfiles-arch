@@ -7,17 +7,21 @@ FORCE=1 ./install/main.sh
 ./install/test.sh
 ```
 
+`FORCE=1` is non-interactive and adds you to the `docker` group (needs reboot once).
+
 ## Modules
 
 | SKIP name | What it does |
 |-----------|--------------|
 | `deps` | Install `stow` |
+| `dirs` | Create `~/Works`, `~/Projects`, `~/.env`, `~/.tokens`, … |
 | `dotfiles` | Stow `bin bash lazyvim mise tmux omarchy hyprland` |
 | `hypr` | Wire `hypr.personal`, reload Hyprland |
 | `bar` | Quickshell bar scripts + `omarchy restart shell` |
-| `tokens` | `~/.tokens` + `~/.config/bash/exports.sh` |
+| `tokens` | `~/.tokens` + bash `exports.sh` (gitignored) |
 | `apps` | Beekeeper, WARP, Mailspring, Slack, Postman, aws/gcloud, webapps |
-| `bash` | Personal bash layer in `~/.bashrc` (not zsh) |
+| `devtools` | Docker, OpenJDK, Rust, Go, lazygit, lazydocker, **foot** default |
+| `bash` | Personal bash layer in `~/.bashrc` |
 | `bengali` | OpenBangla + fcitx5 phonetic IM |
 
 ```sh
@@ -25,12 +29,14 @@ SKIP="apps bengali" ./install/main.sh
 FORCE=1 SKIP="apps" ./install/main.sh
 ```
 
+## Secrets (never in git)
+
+1. Fill **`~/.env`** (`KEY=value`) — created by `dirs`, mode 600.
+2. Or use **`token-set <name>`** → `~/.tokens/.<name>`.
+3. Repo only has [`.env.example`](../.env.example). `.env` / `exports.sh` / `.tokens/` are gitignored.
+
 ## Weather °C / °F
 
 ```sh
-weather-unit-toggle          # toggle
-weather-unit-toggle metric   # °C
-weather-unit-toggle imperial # °F
+weather-unit-toggle
 ```
-
-Writes `~/.local/state/omarchy/settings/weather.json`.
