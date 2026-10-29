@@ -1,0 +1,28 @@
+# Personal bash layer for Omarchy (sourced from ~/.bashrc).
+# Keep Omarchy's stock rc; put overrides here.
+
+# Ensure ~/.local/bin early
+case ":$PATH:" in
+  *":$HOME/.local/bin:"*) ;;
+  *) PATH="$HOME/.local/bin:$PATH" ;;
+esac
+
+# mise (tools: gcloud, node, etc.)
+if command -v mise >/dev/null 2>&1; then
+  eval "$(mise activate bash)"
+fi
+
+# Tokens / secrets
+# shellcheck disable=SC1090
+[ -r "$HOME/.config/bash/exports.sh" ] && . "$HOME/.config/bash/exports.sh"
+
+# Aliases + functions
+# shellcheck disable=SC1090
+[ -r "$HOME/.config/bash/aliases.sh" ] && . "$HOME/.config/bash/aliases.sh"
+# shellcheck disable=SC1090
+[ -r "$HOME/.config/bash/functions.sh" ] && . "$HOME/.config/bash/functions.sh"
+
+export EDITOR="${EDITOR:-nvim}"
+export VISUAL="${VISUAL:-nvim}"
+export AWS_PROFILE="${AWS_PROFILE:-ittisafur-aws}"
+export AWS_REGION="${AWS_REGION:-us-east-1}"

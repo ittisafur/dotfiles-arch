@@ -1,0 +1,28 @@
+#!/bin/sh
+# Print a token value from ~/.tokens/.<name> (or ~/.tokens/<name>).
+# Usage: token-get <name>
+
+set -eu
+
+TOKENS_DIR="${HOME}/.tokens"
+name=${1:-}
+
+if [ -z "$name" ]; then
+  printf 'usage: token-get <name>\n' >&2
+  exit 1
+fi
+
+if [ -r "$TOKENS_DIR/.$name" ]; then
+  tr -d '\n' <"$TOKENS_DIR/.$name"
+  printf '\n'
+  exit 0
+fi
+
+if [ -r "$TOKENS_DIR/$name" ]; then
+  tr -d '\n' <"$TOKENS_DIR/$name"
+  printf '\n'
+  exit 0
+fi
+
+printf 'error: token not found: %s\n' "$name" >&2
+exit 1

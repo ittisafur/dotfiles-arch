@@ -1,0 +1,57 @@
+#!/bin/sh
+# Toggle Omarchy weather units between metric (°C) and imperial (°F).
+# Settings file: ~/.local/state/omarchy/settings/weather.json
+# Usage: weather-unit-toggle [metric|imperial|toggle]
+
+set -eu
+
+SETTINGS_DIR="${HOME}/.local/state/omarchy/settings"
+SETTINGS="${SETTINGS_DIR}/weather.json"
+mode=${1:-toggle}
+
+mkdir -p "$SETTINGS_DIR"
+
+current=""
+if [ -f "$SETTINGS" ]; then
+  current=$(sed -n 's/.*"unit"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SETTINGS" | head -n1)
+fi
+
+case "$mode" in
+  metric|c|celsius|C) next=metric ;;
+  imperial|f|fahrenheit|F) next=imperial ;;
+  toggle|"")
+    if [ "$current" = "imperial" ]; then
+      next=metric
+    else
+      next=imperial
+    fi
+    ;;
+  *)
+    printf 'usage: weather-unit-toggle [metric|imperial|toggle]\n' >&2
+    exit 1
+    ;;
+esac
+
+if [ -f "$SETTINGS" ] && grep -q '"unit"' "$SETTINGS"; then
+  # Replace existing unit value
+  tmp=$(mktemp)
+  sed "s/\"unit\"[[:space:]]*:[[:space:]]*\"[^\"]*\"/\"unit\": \"$next\"/" "$SETTINGS" >"$tmp"
+  mv "$tmp" "$SETTINGS"
+else
+  # Merge minimal JSON (preserve other keys if file exists but has no unit)
+  if [ -f "$SETTINGS" ] && [ -s "$SETTINGS" ]; then
+    tmp=$(mktemp)
+    # naive insert before final }
+    sed "s/}[[:space:]]*\$/, \"unit\": \"$next\"}/" "$SETTINGS" >"$tmp" || printf '{\n  "unit": "%s"\n}\n' "$next" >"$tmp"
+    mv "$tmp" "$SETTINGS"
+  else
+    printf '{\n  "unit": "%s"\n}\n' "$next" >"$SETTINGS"
+  fi
+fi
+
+printf 'weather unit -> %s (%s)\n' "$next" "$([ "$next" = imperial ] && printf '°F' || printf '°C')"
+
+# Shell hot-reloads settings on next open; nudge restart for immediate bar update.
+if command -v omarchy >/dev/null 2>&1; then
+  omarchy restart shell >/dev/null 2>&1 || true
+fi

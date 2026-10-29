@@ -1,6 +1,6 @@
--- Personal Hyprland rules from ~/dotfiles/hyprland (Quattro lua, not hyprland.conf).
+-- Personal window rules. Required from ~/.config/hypr/hyprland.lua as hypr.personal.
 
--- Mailspring: old autostart used movetoworkspacesilent 8.
+-- Mailspring: keep on workspace 8 (silent).
 o.window("[Mm]ailspring", { workspace = "8 silent" })
 
 -- Time trackers (was apps/trackers.conf)

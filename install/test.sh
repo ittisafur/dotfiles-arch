@@ -1,0 +1,127 @@
+#!/bin/sh
+# Smoke tests for the Omarchy bootstrap. Exit non-zero on failure.
+# Usage: ./install/test.sh
+
+set -eu
+
+DOTFILES_ROOT=${DOTFILES_ROOT:-$(CDPATH= cd -P -- "$(dirname "$0")/.." && pwd)}
+fail=0
+
+ok() { printf 'ok  - %s\n' "$*"; }
+bad() { printf 'FAIL- %s\n' "$*" >&2; fail=1; }
+
+check_cmd() {
+  if command -v "$1" >/dev/null 2>&1; then
+    ok "cmd $1"
+  else
+    bad "cmd missing: $1"
+  fi
+}
+
+check_link() {
+  if [ -L "$1" ]; then
+    ok "link $1"
+  else
+    bad "not a symlink: $1"
+  fi
+}
+
+check_file() {
+  if [ -f "$1" ]; then
+    ok "file $1"
+  else
+    bad "missing file: $1"
+  fi
+}
+
+printf 'DOTFILES_ROOT=%s\n' "$DOTFILES_ROOT"
+
+check_cmd stow
+check_cmd bash
+check_cmd git
+check_cmd token-set
+check_cmd token-list
+check_cmd weather-unit-toggle
+
+check_link "$HOME/.config/hypr/monitors.lua"
+check_link "$HOME/.config/hypr/input.lua"
+check_link "$HOME/.config/hypr/personal.lua"
+check_link "$HOME/.config/omarchy/shell.json"
+check_link "$HOME/.config/bash/rc"
+check_link "$HOME/.local/bin/token-set"
+
+check_file "$HOME/.tokens/.github"
+check_file "$HOME/.config/bash/exports.sh"
+
+if grep -Fq 'require("hypr.personal")' "$HOME/.config/hypr/hyprland.lua"; then
+  ok "hypr.personal required"
+else
+  bad "hypr.personal not in hyprland.lua"
+fi
+
+if grep -Fq 'dotfiles-arch bash' "$HOME/.bashrc"; then
+  ok "bashrc sources personal layer"
+else
+  bad "bashrc missing personal bash marker"
+fi
+
+_shell=$(getent passwd "${USER:-$(id -un)}" | awk -F: '{print $7}')
+case "$_shell" in
+  */bash) ok "login shell bash ($_shell)" ;;
+  *) bad "login shell is $_shell (want bash)" ;;
+esac
+
+if command -v hyprctl >/dev/null 2>&1; then
+  _errs=$(hyprctl configerrors 2>/dev/null || true)
+  if [ -z "$_errs" ]; then
+    ok "hyprctl configerrors empty"
+  else
+    case "$_errs" in
+      *[Ee]rror*) bad "hyprctl configerrors: $_errs" ;;
+      *) ok "hyprctl configerrors: $_errs" ;;
+    esac
+  fi
+else
+  bad "hyprctl unavailable"
+fi
+
+# Desktop / cloud CLIs
+for c in beekeeper-studio warp-cli mailspring aws postman slack; do
+  if command -v "$c" >/dev/null 2>&1; then
+    ok "cmd $c"
+  else
+    bad "cmd missing: $c"
+  fi
+done
+
+if command -v gcloud >/dev/null 2>&1; then
+  ok "cmd gcloud"
+else
+  bad "cmd missing: gcloud"
+fi
+
+for f in Trello.desktop Slack.desktop Postman.desktop; do
+  if [ -f "$HOME/.local/share/applications/$f" ]; then
+    ok "webapp $f"
+  else
+    bad "webapp missing: $f"
+  fi
+done
+
+if pacman -Q fcitx5-openbangla-git >/dev/null 2>&1 || pacman -Q openbangla-keyboard-git >/dev/null 2>&1; then
+  ok "OpenBangla package"
+else
+  bad "OpenBangla not installed"
+fi
+
+if [ -f "$HOME/.local/state/omarchy/settings/weather.json" ]; then
+  ok "weather settings file"
+else
+  printf 'warn- weather.json not set yet (run weather-unit-toggle)\n'
+fi
+
+if [ "$fail" -ne 0 ]; then
+  printf '\n%s\n' "tests FAILED"
+  exit 1
+fi
+printf '\n%s\n' "tests passed"

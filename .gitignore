@@ -1,5 +1,13 @@
 .claude/
-
 .notes/
 
+# Secrets / machine-local
 zsh/.config/zsh/aliases/exports.zsh
+bash/.config/bash/exports.sh
+
+.tokens/
+
+# Noise / logs
+*.log
+firebase-debug.log
+tmux-*-*.log

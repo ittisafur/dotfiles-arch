@@ -1,0 +1,58 @@
+#!/bin/sh
+# Store a secret in ~/.tokens/.<name> (mode 600) and refresh bash exports.
+# Usage: token-set <name> [value]
+
+set -eu
+
+TOKENS_DIR="${HOME}/.tokens"
+DOTFILES_ROOT="${DOTFILES_ROOT:-$HOME/dotfiles}"
+EXPORTS_HELPER="${DOTFILES_ROOT}/install/50-tokens.sh"
+LIB="${DOTFILES_ROOT}/install/lib.sh"
+
+name=${1:-}
+value=${2:-}
+
+if [ -z "$name" ]; then
+  printf 'usage: token-set <name> [value]\n' >&2
+  exit 1
+fi
+
+case "$name" in
+  *[!A-Za-z0-9_-]*|"")
+    printf 'error: invalid token name: %s\n' "$name" >&2
+    exit 1
+    ;;
+esac
+
+mkdir -p "$TOKENS_DIR"
+chmod 700 "$TOKENS_DIR"
+
+if [ -z "$value" ]; then
+  if [ -t 0 ]; then
+    printf 'value for %s: ' "$name" >&2
+    stty -echo
+    IFS= read -r value || true
+    stty echo
+    printf '\n' >&2
+  else
+    IFS= read -r value || true
+  fi
+fi
+
+if [ -z "$value" ]; then
+  printf 'error: empty value\n' >&2
+  exit 1
+fi
+
+path="$TOKENS_DIR/.$name"
+printf '%s\n' "$value" >"$path"
+chmod 600 "$path"
+printf 'stored %s\n' "$path"
+
+if [ -f "$LIB" ] && [ -f "$EXPORTS_HELPER" ]; then
+  # shellcheck disable=SC1090
+  . "$LIB"
+  # shellcheck disable=SC1090
+  . "$EXPORTS_HELPER"
+  DOTFILES_ROOT="$DOTFILES_ROOT" install_tokens >/dev/null 2>&1 || true
+fi

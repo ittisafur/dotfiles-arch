@@ -2,11 +2,11 @@
 bun = "latest"
 claude = "latest"
 codex = "latest"
-gcloud = "latest"
+# gcloud: install via AUR google-cloud-cli (mise vfox plugin is flaky)
 gh = "latest"
 go = "latest"
 kubectl = "latest"
-node = "24.16"
+node = "24"
 pandoc = "latest"
 pnpm = "latest"
 python = "3.13"

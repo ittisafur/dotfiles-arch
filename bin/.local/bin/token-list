@@ -1,0 +1,32 @@
+#!/bin/sh
+# List token names present under ~/.tokens (does not print values).
+
+set -eu
+
+TOKENS_DIR="${HOME}/.tokens"
+
+if [ ! -d "$TOKENS_DIR" ]; then
+  printf 'no %s directory\n' "$TOKENS_DIR"
+  exit 0
+fi
+
+found=0
+# shellcheck disable=SC2012
+for path in "$TOKENS_DIR"/.* "$TOKENS_DIR"/*; do
+  [ -e "$path" ] || continue
+  base=$(basename "$path")
+  case "$base" in
+    .|..) continue ;;
+  esac
+  [ -f "$path" ] || continue
+  found=1
+  # Strip leading dot for display
+  case "$base" in
+    .*) printf '%s\n' "${base#.}" ;;
+    *) printf '%s\n' "$base" ;;
+  esac
+done
+
+if [ "$found" -eq 0 ]; then
+  printf '(empty)\n'
+fi
