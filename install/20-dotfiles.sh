@@ -49,7 +49,7 @@ install_dotfiles() {
     # Pre-backup known conflict files for hypr/omarchy personal overlays.
     case "$_pkg" in
       hyprland)
-        for _f in monitors.lua input.lua looknfeel.lua autostart.lua personal.lua; do
+        for _f in monitors.lua input.lua looknfeel.lua autostart.lua personal.lua bindings.lua; do
           _p="$HOME/.config/hypr/$_f"
           if [ -e "$_p" ] && [ ! -L "$_p" ]; then
             backup_path "$_p"

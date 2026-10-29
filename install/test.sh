@@ -46,6 +46,12 @@ check_cmd weather-unit-toggle
 check_link "$HOME/.config/hypr/monitors.lua"
 check_link "$HOME/.config/hypr/input.lua"
 check_link "$HOME/.config/hypr/personal.lua"
+check_link "$HOME/.config/hypr/bindings.lua"
+if grep -Fq 'Mailspring' "$HOME/.config/hypr/bindings.lua" 2>/dev/null; then
+  ok "bindings include Mailspring"
+else
+  bad "bindings.lua missing personal app shortcuts"
+fi
 check_link "$HOME/.config/omarchy/shell.json"
 check_link "$HOME/.config/bash/rc"
 check_link "$HOME/.local/bin/token-set"

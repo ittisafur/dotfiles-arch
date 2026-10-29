@@ -7,7 +7,23 @@ Personal Quattro Lua overrides for Omarchy. Stow links these into `~/.config/hyp
 - `looknfeel.lua` — animation tweaks
 - `autostart.lua` — Mailspring
 - `personal.lua` — window rules (wired via `require("hypr.personal")` in `hyprland.lua`)
+- `bindings.lua` — Super shortcuts for Mailspring, Beekeeper, Postman, Slack, Discord, Trello, lazygit, WARP, weather
 
 Stock Omarchy `hyprland.lua` is left in place; the installer appends the personal require.
+
+| Shortcut | App |
+|----------|-----|
+| `SUPER + RETURN` | Foot (Omarchy default) |
+| `SUPER + SHIFT + D` | Lazydocker (Omarchy default) |
+| `SUPER + SHIFT + E` | Mailspring |
+| `SUPER + SHIFT + K` | Beekeeper |
+| `SUPER + SHIFT + L` | Lazygit |
+| `SUPER + SHIFT + P` | Postman |
+| `SUPER + SHIFT + T` | Trello |
+| `SUPER + SHIFT + ALT + S` | Slack |
+| `SUPER + SHIFT + ALT + D` | Discord |
+| `SUPER + SHIFT + R` | WARP toggle |
+| `SUPER + SHIFT + U` | Weather °C/°F |
+| `SUPER + K` | Full keybindings menu |
 
 Legacy `.conf` overlays live under `archive/conf/` (not stowed).
