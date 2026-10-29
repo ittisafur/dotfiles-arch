@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Same TCP force as ~/.local/bin/mysql for admin commands.
+set -euo pipefail
+REAL="/usr/bin/mysqladmin"
+[ -x "$REAL" ] || { echo "mysqladmin: $REAL not found" >&2; exit 127; }
+
+override=1
+for arg in "$@"; do
+  case "$arg" in
+    -h|--host|--host=*|-h*|--protocol|--protocol=*|--socket|--socket=*|-S|--port|--port=*|-P*|--help|-V|--version)
+      override=0; break ;;
+  esac
+done
+
+if [ "$override" -eq 1 ]; then
+  exec "$REAL" --protocol=TCP -h 127.0.0.1 -P 3306 "$@"
+fi
+exec "$REAL" "$@"

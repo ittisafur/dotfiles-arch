@@ -91,7 +91,6 @@ alias en='im-toggle en'
 alias claude-mem-ui='xdg-open http://127.0.0.1:37700'
 alias hermes-ui='hermes-desktop'
 alias hermes-doc='hermes doctor'
-alias pg='psql -h 127.0.0.1 -U "${POSTGRES_USER:-undefined}" -d "${POSTGRES_DB:-postgres}"'
-# Force TCP into Docker MySQL (never the MariaDB/local socket)
-alias mysql='mysql --protocol=TCP -h 127.0.0.1 -P 3306 -u "${MYSQL_USER:-undefined}"'
-alias mysql8='mysql --protocol=TCP -h 127.0.0.1 -P 3306 -u "${MYSQL_USER:-undefined}" -p"${MYSQL_PASSWORD:-password}" "${MYSQL_DATABASE:-undefined}"'
+alias pg='PGPASSWORD="${POSTGRES_PASSWORD:-password}" psql -h 127.0.0.1 -U "${POSTGRES_USER:-undefined}" -d "${POSTGRES_DB:-postgres}"'
+# ~/.local/bin/mysql wrapper forces TCP; these are conveniences only
+alias mysql8='mysql -u "${MYSQL_USER:-undefined}" -p"${MYSQL_PASSWORD:-password}" "${MYSQL_DATABASE:-undefined}"'

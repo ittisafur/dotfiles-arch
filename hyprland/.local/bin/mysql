@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Docker MySQL is on TCP 127.0.0.1:3306.
+# On Linux, host "localhost" → Unix socket /run/mysqld/mysqld.sock (fails).
+set -euo pipefail
+
+REAL="/usr/bin/mysql"
+if [ ! -x "$REAL" ]; then
+  echo "mysql: $REAL not found (install percona-server-clients)" >&2
+  exit 127
+fi
+
+# Rewrite argv: localhost → 127.0.0.1, drop socket protocol
+out=()
+has_host=0
+early=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --no-defaults|--print-defaults|--help|-V|--version)
+      early+=("$1"); shift; continue ;;
+    --defaults-file|--defaults-extra-file|--defaults-group-suffix|--login-path)
+      early+=("$1"); shift
+      [ "$#" -gt 0 ] && { early+=("$1"); shift; }
+      continue ;;
+    --defaults-file=*|--defaults-extra-file=*|--login-path=*)
+      early+=("$1"); shift; continue ;;
+    -h|--host)
+      has_host=1
+      out+=(--host)
+      shift
+      val="${1:-}"
+      [ "$val" = "localhost" ] || [ "$val" = "::1" ] && val="127.0.0.1"
+      out+=("$val")
+      shift || true
+      continue ;;
+    --host=localhost|--host=::1)
+      has_host=1; out+=(--host=127.0.0.1); shift; continue ;;
+    --host=*)
+      has_host=1; out+=("$1"); shift; continue ;;
+    -hlocalhost|-h::1)
+      has_host=1; out+=(-h127.0.0.1); shift; continue ;;
+    -h*)
+      has_host=1
+      host="${1#-h}"
+      [ "$host" = "localhost" ] || [ "$host" = "::1" ] && host="127.0.0.1"
+      out+=("-h$host"); shift; continue ;;
+    --protocol=SOCKET|--socket|-S)
+      shift
+      # optional socket path arg for -S / --socket
+      case "${1:-}" in
+        -*|'') ;;
+        *) shift ;;
+      esac
+      continue ;;
+    --socket=*)
+      shift; continue ;;
+    --protocol=*)
+      # ignore user protocol; we force TCP later when needed
+      shift; continue ;;
+  esac
+  out+=("$1"); shift
+done
+
+if [ "$has_host" -eq 0 ]; then
+  exec "$REAL" "${early[@]}" --protocol=TCP --host=127.0.0.1 --port=3306 "${out[@]}"
+fi
+exec "$REAL" "${early[@]}" --protocol=TCP "${out[@]}"
