@@ -195,11 +195,62 @@ else
   bad "cmd missing: psql"
 fi
 
-if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx postgres18 || \
-  sudo docker ps --format '{{.Names}}' 2>/dev/null | grep -qx postgres18; then
-  ok "postgres18 container running"
+_pg_ok=0
+if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx postgres18; then
+  _pg_ok=1
+elif command -v sudo >/dev/null 2>&1 && \
+  sudo -n docker ps --format '{{.Names}}' 2>/dev/null | grep -qx postgres18; then
+  _pg_ok=1
+elif command -v pg_isready >/dev/null 2>&1 && \
+  pg_isready -h 127.0.0.1 -p 5432 -U postgres >/dev/null 2>&1; then
+  _pg_ok=1
+fi
+if [ "$_pg_ok" -eq 1 ]; then
+  ok "postgres18 running (docker or pg_isready)"
 else
-  bad "postgres18 container not running"
+  bad "postgres18 not reachable (docker ps / pg_isready)"
+fi
+
+# Hermes
+if command -v hermes >/dev/null 2>&1 || [ -x "$HOME/.local/bin/hermes" ]; then
+  ok "cmd hermes"
+else
+  bad "cmd missing: hermes"
+fi
+if [ -f "$HOME/.config/omarchy/defaults/agent" ] && grep -qx hermes "$HOME/.config/omarchy/defaults/agent"; then
+  ok "default agent hermes"
+else
+  bad "default agent not hermes"
+fi
+if grep -Fq 'Hermes' "$HOME/.config/hypr/bindings.lua" 2>/dev/null; then
+  ok "bindings include Hermes"
+else
+  bad "bindings missing Hermes"
+fi
+
+# SUPER+/ must not scale monitors (Omarchy default was easy to fat-finger)
+if grep -Fq 'unbind("SUPER + SLASH")' "$HOME/.config/hypr/bindings.lua" 2>/dev/null; then
+  ok "SUPER+/ unbound from monitor scale"
+else
+  bad "SUPER+/ still bound to scale (missing unbind)"
+fi
+if command -v hyprctl >/dev/null 2>&1; then
+  if hyprctl binds -j 2>/dev/null | grep -qE '"key"[[:space:]]*:[[:space:]]*"slash".*"omarchy-hyprland-monitor-scaling|"dispatcher".*scaling.*"key".*"slash"'; then
+    bad "live hypr binds still map slash to monitor scaling"
+  else
+    ok "live hypr: slash not mapped to scaling"
+  fi
+fi
+
+# Claude plugins (at least a couple from the official set)
+_plugin_count=0
+if command -v claude >/dev/null 2>&1; then
+  _plugin_count=$(claude plugin list 2>/dev/null | grep -cE 'commit-commands|feature-dev|code-review|claude-mem' || true)
+fi
+if [ "${_plugin_count:-0}" -ge 1 ]; then
+  ok "claude plugins installed ($_plugin_count matched)"
+else
+  bad "expected Claude plugins (commit-commands/feature-dev/…)"
 fi
 
 if [ "$fail" -ne 0 ]; then

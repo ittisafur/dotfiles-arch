@@ -44,8 +44,16 @@ Put secrets in **`~/.env`** or **`~/.tokens/`** only. Never commit them. See `.e
 
 Docker (service + optional sudoless group with `FORCE=1`), OpenJDK, Rust, Go, lazygit, lazydocker, default terminal **foot**.
 
-## Claude-Mem / Postgres / Bangla
+## Agents / plugins / Postgres / Bangla
 
-- **Claude-Mem**: `install/85-claude-mem.sh` — Cursor + Claude Code, worker at http://127.0.0.1:37700
-- **Postgres**: `install/90-postgres.sh` — Docker `postgres18` + `psql`/`pgcli` (`DATABASE_URL` in `~/.env`)
-- **Bangla/English**: `SUPER + SHIFT + I` or `im-toggle` / `bn` / `en` (OpenBangla phonetic; also `Ctrl+Space`)
+Dedicated installer modules (pull repo → `FORCE=1 ./install/main.sh`):
+
+| Script | What |
+|--------|------|
+| `install/85-claude-mem.sh` | Claude-Mem (Cursor + Claude Code), http://127.0.0.1:37700 |
+| `install/86-hermes.sh` | Hermes Desktop + CLI; `~/.config/omarchy/defaults/agent` = `hermes` |
+| `install/87-claude-plugins.sh` | Official plugins: commit-commands, feature-dev, code-review, LSPs, … |
+| `install/90-postgres.sh` | Docker Postgres 18 + `psql`/`pgcli` |
+
+- **Bangla/English**: `SUPER + SHIFT + I` / `im-toggle`
+- **Hermes**: `SUPER + SHIFT + H` (desktop), `SUPER + SHIFT + ALT + H` (CLI)

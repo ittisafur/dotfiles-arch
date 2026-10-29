@@ -25,6 +25,8 @@ Stock Omarchy `hyprland.lua` is left in place; the installer appends the persona
 | `SUPER + SHIFT + R` | WARP toggle |
 | `SUPER + SHIFT + U` | Weather °C/°F |
 | `SUPER + SHIFT + I` | Bangla / English toggle |
+| `SUPER + SHIFT + H` | Hermes Desktop |
+| `SUPER + SHIFT + ALT + H` | Hermes CLI (TUI) |
 | `SUPER + K` | Full keybindings menu |
 
 Also: `Ctrl+Space` cycles fcitx5; `im-toggle` / `bn` / `en` in the shell.

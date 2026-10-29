@@ -56,3 +56,23 @@ o.bind("SUPER + SHIFT + U", "Weather unit toggle", "weather-unit-toggle")
 
 -- Bangla (OpenBangla) <-> English (US)
 o.bind("SUPER + SHIFT + I", "Input: Bangla/English", "im-toggle")
+
+-- Hermes Agent (desktop)
+o.bind("SUPER + SHIFT + H", "Hermes", {
+  launch = "hermes-desktop",
+  focus = "[Hh]ermes",
+})
+-- Hermes TUI / CLI in foot
+o.bind("SUPER + SHIFT + ALT + H", "Hermes CLI", { tui = "hermes", focus = true })
+
+-- SUPER+/ was "Monitor scaling up" (easy to hit by accident → looks like zoom/resolution change).
+-- Unbind Omarchy defaults; rebind scale + zoom reset to harder chords.
+hl.unbind("SUPER + SLASH")
+hl.unbind("SUPER + ALT + SLASH")
+-- Safer replacements (harder to fat-finger)
+o.bind("SUPER + CTRL + ALT + EQUAL", "Monitor scaling up", "omarchy-hyprland-monitor-scaling up")
+o.bind("SUPER + CTRL + ALT + MINUS", "Monitor scaling down", "omarchy-hyprland-monitor-scaling down")
+o.bind("SUPER + CTRL + ALT + 0", "Reset cursor zoom", function()
+  hl.config({ cursor = { zoom_factor = 1 } })
+end)
+o.bind("SUPER + CTRL + ALT + R", "Reset monitor scale", "omarchy-hyprland-monitor-scaling 1")

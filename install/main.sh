@@ -3,8 +3,10 @@
 # Usage:
 #   FORCE=1 ./install/main.sh
 #   SKIP="apps bengali" ./install/main.sh
+#   HERMES_DEFAULT=1 FORCE=1 ./install/main.sh   # also force-set default agent
 #
-# Modules: deps dirs dotfiles hypr bar tokens apps bash bengali claude-mem postgres
+# Dedicated agent modules (same pattern as claude-mem):
+#   85-claude-mem.sh  86-hermes.sh  87-claude-plugins.sh
 
 set -eu
 
@@ -14,29 +16,19 @@ export DOTFILES_ROOT INSTALL_DIR
 
 # shellcheck disable=SC1091
 . "$INSTALL_DIR/lib.sh"
-# shellcheck disable=SC1091
 . "$INSTALL_DIR/10-deps.sh"
-# shellcheck disable=SC1091
 . "$INSTALL_DIR/15-dirs.sh"
-# shellcheck disable=SC1091
 . "$INSTALL_DIR/20-dotfiles.sh"
-# shellcheck disable=SC1091
 . "$INSTALL_DIR/30-hypr.sh"
-# shellcheck disable=SC1091
 . "$INSTALL_DIR/40-bar.sh"
-# shellcheck disable=SC1091
 . "$INSTALL_DIR/50-tokens.sh"
-# shellcheck disable=SC1091
 . "$INSTALL_DIR/60-apps.sh"
-# shellcheck disable=SC1091
 . "$INSTALL_DIR/65-devtools.sh"
-# shellcheck disable=SC1091
 . "$INSTALL_DIR/70-bash.sh"
-# shellcheck disable=SC1091
 . "$INSTALL_DIR/80-bengali.sh"
-# shellcheck disable=SC1091
 . "$INSTALL_DIR/85-claude-mem.sh"
-# shellcheck disable=SC1091
+. "$INSTALL_DIR/86-hermes.sh"
+. "$INSTALL_DIR/87-claude-plugins.sh"
 . "$INSTALL_DIR/90-postgres.sh"
 
 log "DOTFILES_ROOT=$DOTFILES_ROOT"
@@ -53,7 +45,9 @@ if ! should_skip devtools; then log "==> devtools"; install_devtools; else log "
 if ! should_skip bash; then log "==> bash"; install_bash; else log "skip: bash"; fi
 if ! should_skip bengali; then log "==> bengali"; install_bengali; else log "skip: bengali"; fi
 if ! should_skip claude-mem; then log "==> claude-mem"; install_claude_mem; else log "skip: claude-mem"; fi
+if ! should_skip hermes; then log "==> hermes"; install_hermes; else log "skip: hermes"; fi
+if ! should_skip claude-plugins; then log "==> claude-plugins"; install_claude_plugins; else log "skip: claude-plugins"; fi
 if ! should_skip postgres; then log "==> postgres"; install_postgres; else log "skip: postgres"; fi
 
 log "bootstrap complete"
-log "next: ./install/test.sh ; edit ~/.env ; SUPER+SHIFT+I for Bangla/English"
+log "next: ./install/test.sh ; SUPER+SHIFT+H Hermes ; SUPER+SHIFT+I Bangla"

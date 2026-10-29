@@ -62,6 +62,10 @@ install_dotfiles() {
           backup_path "$HOME/.config/omarchy/shell.json"
         fi
         ensure_dir "$HOME/.config/omarchy/bar/scripts"
+        ensure_dir "$HOME/.config/omarchy/defaults"
+        if [ -e "$HOME/.config/omarchy/defaults/agent" ] && [ ! -L "$HOME/.config/omarchy/defaults/agent" ]; then
+          backup_path "$HOME/.config/omarchy/defaults/agent"
+        fi
         for _f in cpu-status.sh ram-status.sh warp-status.sh warp-toggle.sh; do
           _p="$HOME/.config/omarchy/bar/scripts/$_f"
           if [ -e "$_p" ] && [ ! -L "$_p" ]; then

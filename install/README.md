@@ -24,7 +24,15 @@ FORCE=1 ./install/main.sh
 | `bash` | Personal bash layer in `~/.bashrc` |
 | `bengali` | OpenBangla + fcitx5; `im-toggle` / `SUPER+SHIFT+I` |
 | `claude-mem` | Claude-Mem for Cursor + Claude Code (local provider) |
+| `hermes` | Hermes Desktop + CLI; default agent `hermes` in config |
+| `claude-plugins` | Official Claude plugins (commit/feature-dev/LSP/security/…) |
 | `postgres` | Docker Postgres 18 + `psql` / optional `pgcli` |
+
+Agent modules live as dedicated files (same idea as Claude-Mem):
+
+- [`85-claude-mem.sh`](85-claude-mem.sh)
+- [`86-hermes.sh`](86-hermes.sh)
+- [`87-claude-plugins.sh`](87-claude-plugins.sh)
 
 ```sh
 SKIP="apps bengali" ./install/main.sh
