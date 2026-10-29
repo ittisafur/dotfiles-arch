@@ -6,7 +6,11 @@
 #   HERMES_DEFAULT=1 FORCE=1 ./install/main.sh   # also force-set default agent
 #
 # Dedicated agent modules (same pattern as claude-mem):
-#   85-claude-mem.sh  86-hermes.sh  87-claude-plugins.sh
+#   85-claude-mem.sh       persistent memory
+#   86-hermes.sh           Hermes Agent full setup + config
+#   87-claude-plugins.sh   Claude Code workflow / LSP plugins
+#   88-claude-skills.sh    Anthropic document + example skill packs
+#   89-agent-skills.sh     cross-link Omarchy/Cursor skills into every agent
 
 set -eu
 
@@ -29,6 +33,8 @@ export DOTFILES_ROOT INSTALL_DIR
 . "$INSTALL_DIR/85-claude-mem.sh"
 . "$INSTALL_DIR/86-hermes.sh"
 . "$INSTALL_DIR/87-claude-plugins.sh"
+. "$INSTALL_DIR/88-claude-skills.sh"
+. "$INSTALL_DIR/89-agent-skills.sh"
 . "$INSTALL_DIR/90-postgres.sh"
 
 log "DOTFILES_ROOT=$DOTFILES_ROOT"
@@ -47,6 +53,8 @@ if ! should_skip bengali; then log "==> bengali"; install_bengali; else log "ski
 if ! should_skip claude-mem; then log "==> claude-mem"; install_claude_mem; else log "skip: claude-mem"; fi
 if ! should_skip hermes; then log "==> hermes"; install_hermes; else log "skip: hermes"; fi
 if ! should_skip claude-plugins; then log "==> claude-plugins"; install_claude_plugins; else log "skip: claude-plugins"; fi
+if ! should_skip claude-skills; then log "==> claude-skills"; install_claude_skills; else log "skip: claude-skills"; fi
+if ! should_skip agent-skills; then log "==> agent-skills"; install_agent_skills; else log "skip: agent-skills"; fi
 if ! should_skip postgres; then log "==> postgres"; install_postgres; else log "skip: postgres"; fi
 
 log "bootstrap complete"

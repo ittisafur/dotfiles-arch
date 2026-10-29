@@ -35,3 +35,6 @@ alias claude-mem-ui='xdg-open http://127.0.0.1:37700'
 
 # Local Postgres
 alias pg='psql -h 127.0.0.1 -U postgres'
+
+alias hermes-ui='hermes-desktop'
+alias hermes-doc='hermes doctor'

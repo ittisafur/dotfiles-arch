@@ -253,6 +253,41 @@ else
   bad "expected Claude plugins (commit-commands/feature-dev/…)"
 fi
 
+# Anthropic skill packs (88-claude-skills.sh)
+_skill_count=0
+if command -v claude >/dev/null 2>&1; then
+  _skill_count=$(claude plugin list 2>/dev/null | grep -cE 'document-skills|example-skills|claude-api' || true)
+fi
+if [ "${_skill_count:-0}" -ge 1 ]; then
+  ok "claude skill packs installed ($_skill_count matched)"
+else
+  bad "expected Anthropic skill packs (document-skills/example-skills/…)"
+fi
+
+# Cross-linked Omarchy skills
+if [ -L "$HOME/.claude/skills/omarchy" ] || [ -d "$HOME/.claude/skills/omarchy" ]; then
+  ok "claude skill: omarchy"
+else
+  bad "missing ~/.claude/skills/omarchy"
+fi
+if [ -L "$HOME/.hermes/skills/omarchy" ] || [ -d "$HOME/.hermes/skills/omarchy" ]; then
+  ok "hermes skill: omarchy"
+else
+  bad "missing ~/.hermes/skills/omarchy"
+fi
+
+# Hermes config prefs applied
+if [ -f "$HOME/.hermes/config.yaml" ] && [ -f "$DOTFILES_ROOT/hermes/preferences.yaml" ]; then
+  ok "hermes preferences file in repo"
+else
+  bad "missing hermes/preferences.yaml or ~/.hermes/config.yaml"
+fi
+if [ -f "$HOME/.hermes/omarchy-bootstrap.json" ]; then
+  ok "hermes bootstrap marker"
+else
+  bad "missing ~/.hermes/omarchy-bootstrap.json"
+fi
+
 if [ "$fail" -ne 0 ]; then
   printf '\n%s\n' "tests FAILED"
   exit 1

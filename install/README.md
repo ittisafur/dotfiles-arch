@@ -24,15 +24,19 @@ FORCE=1 ./install/main.sh
 | `bash` | Personal bash layer in `~/.bashrc` |
 | `bengali` | OpenBangla + fcitx5; `im-toggle` / `SUPER+SHIFT+I` |
 | `claude-mem` | Claude-Mem for Cursor + Claude Code (local provider) |
-| `hermes` | Hermes Desktop + CLI; default agent `hermes` in config |
-| `claude-plugins` | Official Claude plugins (commit/feature-dev/LSP/security/…) |
+| `hermes` | Full Hermes Agent: desktop+CLI, prefs, secrets sync, hub skills; default agent |
+| `claude-plugins` | Official Claude plugins (commit/feature-dev/LSP/security/plugin-dev/…) |
+| `claude-skills` | Anthropic skill packs (document / example / claude-api) |
+| `agent-skills` | Cross-link Omarchy + Cursor skills into Claude/Hermes/Codex |
 | `postgres` | Docker Postgres 18 + `psql` / optional `pgcli` |
 
 Agent modules live as dedicated files (same idea as Claude-Mem):
 
-- [`85-claude-mem.sh`](85-claude-mem.sh)
-- [`86-hermes.sh`](86-hermes.sh)
-- [`87-claude-plugins.sh`](87-claude-plugins.sh)
+- [`85-claude-mem.sh`](85-claude-mem.sh) — memory worker
+- [`86-hermes.sh`](86-hermes.sh) — Hermes full setup; prefs in [`../hermes/preferences.yaml`](../hermes/preferences.yaml)
+- [`87-claude-plugins.sh`](87-claude-plugins.sh) — Claude Code plugins
+- [`88-claude-skills.sh`](88-claude-skills.sh) — Anthropic document/example skills
+- [`89-agent-skills.sh`](89-agent-skills.sh) — skill symlinks across agents
 
 ```sh
 SKIP="apps bengali" ./install/main.sh

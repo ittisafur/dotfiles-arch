@@ -1,0 +1,35 @@
+# Dotfiles-managed Hermes preferences (applied by install/86-hermes.sh).
+# Secrets stay in ~/.env / ~/.hermes/.env — never commit keys here.
+# Applied via: hermes config set <dotted.key> <value>
+
+model:
+  default: anthropic/claude-opus-4.6
+  provider: auto
+
+agent:
+  max_turns: 500
+  verbose: false
+
+memory:
+  memory_enabled: true
+  user_profile_enabled: true
+
+terminal:
+  backend: local
+  timeout: 180
+
+display:
+  streaming: true
+  show_reasoning: false
+  skin: omarchy
+
+updates:
+  check: true
+
+stt:
+  enabled: true
+  language: en
+
+compression:
+  enabled: true
+  threshold: 0.5
