@@ -1,5 +1,5 @@
 # shellcheck shell=sh
-# PostgreSQL full local suite: Docker Postgres 18 + client tools.
+# PostgreSQL 18 via Docker + client tools. Credentials from ~/.env.
 
 _pkg_present() {
   pacman -Q "$1" >/dev/null 2>&1
@@ -29,25 +29,37 @@ _docker() {
 _compose() {
   _file=$1
   shift
+  _envf="$HOME/.env"
   if docker compose version >/dev/null 2>&1; then
     if docker info >/dev/null 2>&1; then
-      docker compose -f "$_file" "$@"
+      docker compose --env-file "$_envf" -f "$_file" "$@"
     else
-      sudo docker compose -f "$_file" "$@"
+      sudo docker compose --env-file "$_envf" -f "$_file" "$@"
     fi
   else
     die "docker compose unavailable"
   fi
 }
 
+_load_env() {
+  if [ -f "$HOME/.env" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "$HOME/.env"
+    set +a
+  fi
+  : "${POSTGRES_USER:=undefined}"
+  : "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing in ~/.env}"
+  : "${POSTGRES_DB:=postgres}"
+  export POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB
+}
+
 install_postgres() {
   need_cmd docker
+  _load_env
 
-  # Client / tooling
   _repo_add postgresql-libs
-  # Full client utilities (psql, pg_dump, …) — Arch ships them in postgresql
   _repo_add postgresql
-  # Optional nicer CLI
   if ! command -v pgcli >/dev/null 2>&1; then
     omarchy pkg aur add pgcli 2>/dev/null || warn "pgcli optional — skipped"
   else
@@ -55,53 +67,47 @@ install_postgres() {
   fi
 
   _compose_file="$DOTFILES_ROOT/devtools/postgres/docker-compose.yml"
-  if [ ! -f "$_compose_file" ]; then
-    die "missing $_compose_file"
-  fi
+  [ -f "$_compose_file" ] || die "missing $_compose_file"
 
-  # Prefer compose; fall back to Omarchy-style one-shot if compose fails
+  # Volume may have been initialized as different user — recreate volume if needed
   if _docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx postgres18; then
-    log "container postgres18 exists — ensuring started"
-    _docker start postgres18 >/dev/null 2>&1 || \
-      _compose "$_compose_file" up -d
-  else
-    log "starting Postgres 18 via compose"
-    _compose "$_compose_file" up -d || {
-      warn "compose failed — falling back to docker run"
-      _docker volume create postgres18_data >/dev/null 2>&1 || true
-      _docker run -d --restart unless-stopped \
-        -p "127.0.0.1:5432:5432" \
-        --name=postgres18 \
-        -e POSTGRES_HOST_AUTH_METHOD=trust \
-        -e POSTGRES_USER=postgres \
-        -e POSTGRES_DB=postgres \
-        -v postgres18_data:/var/lib/postgresql \
-        postgres:18
-    }
+    log "recreating postgres18 with ~/.env credentials"
+    _compose "$_compose_file" down 2>/dev/null || _docker rm -f postgres18 2>/dev/null || true
+    # Old trust volume is incompatible with password auth user change → fresh volume
+    _docker volume rm postgres18_data 2>/dev/null || \
+      _docker volume rm postgres_postgres18_data 2>/dev/null || true
   fi
 
-  # Wait for readiness
+  log "starting Postgres 18 via compose"
+  _compose "$_compose_file" up -d
+
   _i=0
   while [ "$_i" -lt 30 ]; do
-    if _docker exec postgres18 pg_isready -U postgres >/dev/null 2>&1; then
-      log "postgres18 ready on 127.0.0.1:5432"
+    if _docker exec postgres18 pg_isready -U "$POSTGRES_USER" >/dev/null 2>&1; then
+      log "postgres18 ready on 127.0.0.1:5432 (user=$POSTGRES_USER)"
       break
     fi
     _i=$((_i + 1))
     sleep 1
   done
 
-  # Local connection helpers in ~/.env.example already; append DATABASE_URL if missing
-  if [ -f "$HOME/.env" ] && ! grep -q '^DATABASE_URL=' "$HOME/.env" 2>/dev/null; then
-    printf '\n# Local Docker Postgres (trust auth on localhost)\nDATABASE_URL=postgresql://postgres@127.0.0.1:5432/postgres\n' >>"$HOME/.env"
-    log "appended DATABASE_URL to ~/.env"
+  if [ -f "$HOME/.env" ]; then
+    if grep -q '^DATABASE_URL=' "$HOME/.env" 2>/dev/null; then
+      # refresh DATABASE_URL in place is messy — append note only if missing password form
+      :
+    else
+      printf '\nDATABASE_URL=postgresql://%s:%s@127.0.0.1:5432/%s\n' \
+        "$POSTGRES_USER" "$POSTGRES_PASSWORD" "$POSTGRES_DB" >>"$HOME/.env"
+      log "appended DATABASE_URL to ~/.env"
+    fi
   fi
 
   if command -v psql >/dev/null 2>&1; then
-    if PGPASSWORD= psql -h 127.0.0.1 -U postgres -d postgres -c 'SELECT version();' >/dev/null 2>&1; then
+    if PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+      -c 'SELECT version();' >/dev/null 2>&1; then
       log "psql connectivity OK"
     else
-      warn "psql could not connect yet — try: psql -h 127.0.0.1 -U postgres"
+      warn "psql could not connect yet"
     fi
   fi
 }

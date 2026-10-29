@@ -57,6 +57,27 @@ o.bind("SUPER + SHIFT + U", "Weather unit toggle", "weather-unit-toggle")
 -- Bangla (OpenBangla) <-> English (US)
 o.bind("SUPER + SHIFT + I", "Input: Bangla/English", "im-toggle")
 
+-- Freelance trackers (AUR binaries — TopTracker is Toptal's desktop tracker)
+o.bind("SUPER + SHIFT + ALT + U", "Upwork", {
+  launch = "upwork",
+  focus = "[Uu]pwork",
+})
+o.bind("SUPER + SHIFT + ALT + T", "TopTracker", {
+  launch = "toptracker",
+  focus = "[Tt]op[Tt]racker",
+})
+
+-- Password managers (SUPER+SHIFT+/ stays Omarchy Passwords)
+hl.unbind("SUPER + SHIFT + B") -- was: Browser
+o.bind("SUPER + SHIFT + B", "Bitwarden", {
+  launch = "bitwarden",
+  focus = "[Bb]itwarden",
+})
+o.bind("SUPER + SHIFT + ALT + P", "1Password", {
+  launch = "1password",
+  focus = "1[Pp]assword",
+})
+
 -- Hermes Agent (desktop)
 o.bind("SUPER + SHIFT + H", "Hermes", {
   launch = "hermes-desktop",

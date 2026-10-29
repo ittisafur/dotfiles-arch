@@ -27,6 +27,8 @@ export DOTFILES_ROOT INSTALL_DIR
 . "$INSTALL_DIR/40-bar.sh"
 . "$INSTALL_DIR/50-tokens.sh"
 . "$INSTALL_DIR/60-apps.sh"
+. "$INSTALL_DIR/61-trackers.sh"
+. "$INSTALL_DIR/62-passwords.sh"
 . "$INSTALL_DIR/65-devtools.sh"
 . "$INSTALL_DIR/70-bash.sh"
 . "$INSTALL_DIR/80-bengali.sh"
@@ -36,6 +38,7 @@ export DOTFILES_ROOT INSTALL_DIR
 . "$INSTALL_DIR/88-claude-skills.sh"
 . "$INSTALL_DIR/89-agent-skills.sh"
 . "$INSTALL_DIR/90-postgres.sh"
+. "$INSTALL_DIR/91-mysql.sh"
 
 log "DOTFILES_ROOT=$DOTFILES_ROOT"
 log "SKIP=${SKIP:-<none>}"
@@ -47,6 +50,8 @@ if ! should_skip hypr; then log "==> hypr"; install_hypr; else log "skip: hypr";
 if ! should_skip bar; then log "==> bar"; install_bar; else log "skip: bar"; fi
 if ! should_skip tokens; then log "==> tokens"; install_tokens; else log "skip: tokens"; fi
 if ! should_skip apps; then log "==> apps"; install_apps; else log "skip: apps"; fi
+if ! should_skip trackers; then log "==> trackers"; install_trackers; else log "skip: trackers"; fi
+if ! should_skip passwords; then log "==> passwords"; install_passwords; else log "skip: passwords"; fi
 if ! should_skip devtools; then log "==> devtools"; install_devtools; else log "skip: devtools"; fi
 if ! should_skip bash; then log "==> bash"; install_bash; else log "skip: bash"; fi
 if ! should_skip bengali; then log "==> bengali"; install_bengali; else log "skip: bengali"; fi
@@ -56,6 +61,7 @@ if ! should_skip claude-plugins; then log "==> claude-plugins"; install_claude_p
 if ! should_skip claude-skills; then log "==> claude-skills"; install_claude_skills; else log "skip: claude-skills"; fi
 if ! should_skip agent-skills; then log "==> agent-skills"; install_agent_skills; else log "skip: agent-skills"; fi
 if ! should_skip postgres; then log "==> postgres"; install_postgres; else log "skip: postgres"; fi
+if ! should_skip mysql; then log "==> mysql"; install_mysql; else log "skip: mysql"; fi
 
 log "bootstrap complete"
 log "next: ./install/test.sh ; SUPER+SHIFT+H Hermes ; SUPER+SHIFT+I Bangla"

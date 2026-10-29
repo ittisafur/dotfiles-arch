@@ -2,9 +2,9 @@
 Version=1.0
 Type=Application
 Name=Upwork
-Comment=Upwork desktop time tracker (Wayland screenshot helper)
-Exec=/usr/bin/upwork-wayland %U
-Icon=/home/undefined/.local/share/applications/icons/Upwork.png
+Comment=Upwork desktop time tracker (Wayland screenshot helper, scale=1)
+Exec=upwork %U
+Icon=Upwork
 Terminal=false
 Categories=Office;
 StartupWMClass=Upwork

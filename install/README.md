@@ -20,6 +20,8 @@ FORCE=1 ./install/main.sh
 | `bar` | Quickshell bar scripts + `omarchy restart shell` |
 | `tokens` | `~/.tokens` + bash `exports.sh` (gitignored) |
 | `apps` | Beekeeper, WARP, Mailspring, Slack, Postman, aws/gcloud, webapps |
+| `trackers` | AUR binaries: Upwork + upwork-wayland, TopTracker (Toptal) |
+| `passwords` | Bitwarden + 1Password (GUI and CLI) |
 | `devtools` | Docker, OpenJDK, Rust, Go, lazygit, lazydocker, **foot** default |
 | `bash` | Personal bash layer in `~/.bashrc` |
 | `bengali` | OpenBangla + fcitx5; `im-toggle` / `SUPER+SHIFT+I` |
@@ -28,7 +30,8 @@ FORCE=1 ./install/main.sh
 | `claude-plugins` | Official Claude plugins (commit/feature-dev/LSP/security/plugin-dev/…) |
 | `claude-skills` | Anthropic skill packs (document / example / claude-api) |
 | `agent-skills` | Cross-link Omarchy + Cursor skills into Claude/Hermes/Codex |
-| `postgres` | Docker Postgres 18 + `psql` / optional `pgcli` |
+| `postgres` | Docker Postgres 18; creds from `~/.env` |
+| `mysql` | Docker MySQL 8; creds from `~/.env` |
 
 Agent modules live as dedicated files (same idea as Claude-Mem):
 

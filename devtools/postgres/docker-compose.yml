@@ -1,5 +1,4 @@
-# Local Postgres for development (localhost only).
-# Managed by install/90-postgres.sh — secrets never live here.
+# Local Postgres 18 — credentials from host env / ~/.env (never commit secrets).
 services:
   postgres:
     image: postgres:18
@@ -8,14 +7,13 @@ services:
     ports:
       - "127.0.0.1:5432:5432"
     environment:
-      POSTGRES_HOST_AUTH_METHOD: trust
-      POSTGRES_USER: postgres
-      POSTGRES_DB: postgres
-    # Postgres 18+ expects the volume at /var/lib/postgresql (not .../data).
+      POSTGRES_USER: ${POSTGRES_USER:-undefined}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in ~/.env}
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
     volumes:
       - postgres18_data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER"]
       interval: 5s
       timeout: 5s
       retries: 10

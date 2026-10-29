@@ -7,6 +7,30 @@ case ":$PATH:" in
   *) PATH="$HOME/.local/bin:$PATH" ;;
 esac
 
+# --- History (zsh-like size + share across sessions) ---
+export HISTFILE="${HISTFILE:-$HOME/.bash_history}"
+export HISTSIZE=50000
+export HISTFILESIZE=100000
+export HISTCONTROL=ignoreboth:erasedups
+export HISTTIMEFORMAT='%F %T '
+shopt -s histappend
+shopt -s cmdhist
+# Append after every command so other shells see history sooner
+PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND;}history -a"
+
+# Bash completion
+if [ -r /usr/share/bash-completion/bash_completion ]; then
+  # shellcheck disable=SC1091
+  . /usr/share/bash-completion/bash_completion
+fi
+
+# ble.sh — autosuggestions + syntax highlight (Zap zsh-autosuggestions equivalent)
+# Installed by install/70-bash.sh into ~/.local/share/blesh
+if [ -r "$HOME/.local/share/blesh/ble.sh" ]; then
+  # shellcheck disable=SC1090
+  . "$HOME/.local/share/blesh/ble.sh" --attach=prompt
+fi
+
 # mise (tools: gcloud, node, etc.)
 if command -v mise >/dev/null 2>&1; then
   eval "$(mise activate bash)"
@@ -33,3 +57,8 @@ export EDITOR="${EDITOR:-nvim}"
 export VISUAL="${VISUAL:-nvim}"
 export AWS_PROFILE="${AWS_PROFILE:-ittisafur-aws}"
 export AWS_REGION="${AWS_REGION:-us-east-1}"
+
+# ble.sh attach (must be last)
+if [[ ${BLE_VERSION-} ]]; then
+  ble-attach 2>/dev/null || true
+fi

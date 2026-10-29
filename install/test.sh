@@ -288,6 +288,84 @@ else
   bad "missing ~/.hermes/omarchy-bootstrap.json"
 fi
 
+# Freelance trackers + password managers
+if [ -x "$HOME/.local/bin/upwork" ]; then
+  ok "upwork wrapper stowed"
+else
+  bad "upwork wrapper missing"
+fi
+if pacman -Q upwork >/dev/null 2>&1 && pacman -Q upwork-wayland >/dev/null 2>&1; then
+  ok "AUR upwork + upwork-wayland installed"
+elif pgrep -af 'yay -S.*upwork|makepkg.*electron36' >/dev/null 2>&1; then
+  printf 'warn- AUR upwork still building (electron36)\n'
+else
+  bad "upwork AUR packages missing (run: omarchy pkg aur add upwork upwork-wayland)"
+fi
+if pacman -Q toptracker >/dev/null 2>&1 || [ -x /opt/toptracker/bin/TopTracker ]; then
+  ok "toptracker AUR binary present"
+elif pgrep -af 'yay -S.*toptracker|makepkg.*toptracker' >/dev/null 2>&1; then
+  printf 'warn- AUR toptracker still building\n'
+else
+  bad "toptracker missing (run: omarchy pkg aur add toptracker)"
+fi
+if grep -Fq 'GDK_SCALE' "$HOME/.config/hypr/monitors.lua" 2>/dev/null; then
+  ok "monitors.lua sets GDK_SCALE"
+else
+  bad "monitors.lua missing GDK_SCALE override"
+fi
+if grep -Fq 'alias HRHBE=' "$HOME/.config/bash/aliases.sh" 2>/dev/null; then
+  ok "alias HRHBE present"
+else
+  bad "alias HRHBE missing"
+fi
+if [ -r "$HOME/.local/share/blesh/ble.sh" ]; then
+  ok "ble.sh autosuggest installed"
+else
+  bad "ble.sh missing"
+fi
+if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx mysql8 || \
+  sudo -n docker ps --format '{{.Names}}' 2>/dev/null | grep -qx mysql8 || \
+  command -v mysql >/dev/null 2>&1 && mysqladmin --protocol=tcp -h127.0.0.1 ping >/dev/null 2>&1; then
+  ok "mysql8 running"
+else
+  # soft: allow pg_isready-style via port
+  if command -v ss >/dev/null 2>&1 && ss -ltn | grep -q ':3306'; then
+    ok "mysql listening on 3306"
+  else
+    bad "mysql8 not reachable"
+  fi
+fi
+if command -v bw >/dev/null 2>&1; then
+  ok "cmd bw"
+else
+  bad "cmd missing: bw"
+fi
+if command -v op >/dev/null 2>&1; then
+  ok "cmd op"
+else
+  bad "cmd missing: op"
+fi
+if pacman -Q bitwarden >/dev/null 2>&1; then
+  ok "pkg bitwarden"
+else
+  bad "pkg bitwarden missing"
+fi
+if pacman -Q 1password >/dev/null 2>&1; then
+  ok "pkg 1password"
+else
+  bad "pkg 1password missing"
+fi
+if grep -Fq 'Upwork' "$HOME/.config/hypr/bindings.lua" 2>/dev/null; then
+  ok "bindings include Upwork"
+else
+  bad "bindings missing Upwork"
+fi
+if grep -Fq 'Bitwarden' "$HOME/.config/hypr/bindings.lua" 2>/dev/null; then
+  ok "bindings include Bitwarden"
+else
+  bad "bindings missing Bitwarden"
+fi
+
 if [ "$fail" -ne 0 ]; then
   printf '\n%s\n' "tests FAILED"
   exit 1
