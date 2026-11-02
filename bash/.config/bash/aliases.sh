@@ -75,11 +75,11 @@ alias SupaShip='cd "/run/media/undefined/Works/Codes and Projects/Javascript/Rea
 
 alias Ytp='pipe-viewer -n --no-video --player=mpvt'
 
-# gcloud configs
+# gcloud configs (scripts from stowed gcp-scripts → ~/.local/bin/gcp)
 alias gcloud-hrh-support='source ~/.local/bin/gcp/gcloud-hrh-support.sh'
 alias gcloud-hrh='source ~/.local/bin/gcp/gcloud-hrh.sh'
 alias gcloud-rnd='source ~/.local/bin/gcp/gcloud-rnd.sh'
-alias gcloud-personal='gcloud config configurations activate personal'
+alias gcloud-personal='source ~/.local/bin/gcp/gcloud-personal.sh'
 
 # Weather / IM
 alias weather-f='weather-unit-toggle imperial'
@@ -87,10 +87,12 @@ alias weather-c='weather-unit-toggle metric'
 alias bn='im-toggle bn'
 alias en='im-toggle en'
 
-# Agents / DBs
+# Agents / DBs / k8s
 alias claude-mem-ui='xdg-open http://127.0.0.1:37700'
 alias hermes-ui='hermes-desktop'
 alias hermes-doc='hermes doctor'
+alias mk='minikube'
 alias pg='PGPASSWORD="${POSTGRES_PASSWORD:-password}" psql -h 127.0.0.1 -U "${POSTGRES_USER:-undefined}" -d "${POSTGRES_DB:-postgres}"'
 # ~/.local/bin/mysql wrapper forces TCP; these are conveniences only
-alias mysql8='mysql -u "${MYSQL_USER:-undefined}" -p"${MYSQL_PASSWORD:-password}" "${MYSQL_DATABASE:-undefined}"'
+alias mysql97='mysql -u "${MYSQL_USER:-undefined}" -p"${MYSQL_PASSWORD:-password}" "${MYSQL_DATABASE:-undefined}"'
+alias mysql8='mysql97' # backwards-compat name

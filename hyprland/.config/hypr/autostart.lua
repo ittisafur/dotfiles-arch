@@ -2,4 +2,5 @@
 
 o.launch_on_start("mailspring --password-store=gnome-libsecret")
 
-o.launch_on_start("fcitx5 -d")
+-- Wayland: do not inherit GTK_IM_MODULE (use text-input-v3; see fcitx Wayland Diagnose)
+o.launch_on_start("env -u GTK_IM_MODULE fcitx5 -d")

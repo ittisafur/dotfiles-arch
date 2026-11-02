@@ -23,16 +23,27 @@ install_bengali() {
     fi
   fi
 
+  # Wayland: do not set GTK_IM_MODULE (use text-input-v3). Keep QT/X11 vars.
+  # https://fcitx-im.org/wiki/Using_Fcitx_5_on_Wayland
   ensure_dir "$HOME/.config/environment.d"
   _imenv="$HOME/.config/environment.d/fcitx5.conf"
-  if [ ! -f "$_imenv" ]; then
-    log "writing $_imenv"
-    cat >"$_imenv" <<'EOF'
-GTK_IM_MODULE=fcitx
+  log "writing $_imenv (Wayland-safe IM env)"
+  cat >"$_imenv" <<'EOF'
+# Wayland: leave GTK_IM_MODULE unset so Gtk3/4 use text-input-v3
+# (fcitx Wayland Diagnose warns if it is set). X11/Gtk2 apps still get
+# fcitx via ~/.gtkrc-2.0. Keep QT_IM_MODULE for Hyprland/Qt5.
+# https://fcitx-im.org/wiki/Using_Fcitx_5_on_Wayland
+INPUT_METHOD=fcitx
 QT_IM_MODULE=fcitx
+QT_IM_MODULES=wayland;fcitx
 XMODIFIERS=@im=fcitx
 SDL_IM_MODULE=fcitx
 EOF
+
+  if [ ! -f "$HOME/.gtkrc-2.0" ] || ! grep -Fq 'gtk-im-module="fcitx"' "$HOME/.gtkrc-2.0" 2>/dev/null; then
+    log "writing $HOME/.gtkrc-2.0 (Gtk2 → fcitx without GTK_IM_MODULE)"
+    printf '%s\n' '# Gtk2 has no Wayland IM; force fcitx when GTK_IM_MODULE is unset globally.' \
+      'gtk-im-module="fcitx"' >"$HOME/.gtkrc-2.0"
   fi
 
   # Persist US + OpenBangla in the fcitx5 profile (survives restarts)
@@ -65,16 +76,26 @@ ShareInputState=No
 EOF
 
   _as="$HOME/.config/hypr/autostart.lua"
-  if [ -f "$_as" ] && ! grep -Fq 'fcitx5' "$_as"; then
-    log "adding fcitx5 to autostart.lua"
-    printf '\no.launch_on_start("fcitx5 -d --disable=notificationitem")\n' >>"$_as"
+  _fcitx_launch='o.launch_on_start("env -u GTK_IM_MODULE fcitx5 -d")'
+  if [ -f "$_as" ]; then
+    if grep -Fq 'env -u GTK_IM_MODULE fcitx5' "$_as" 2>/dev/null; then
+      log "autostart.lua already Wayland-safe for fcitx5"
+    elif grep -Fq 'fcitx5' "$_as" 2>/dev/null; then
+      log "updating fcitx5 autostart to unset GTK_IM_MODULE"
+      # shellcheck disable=SC2016
+      sed -i 's/o\.launch_on_start(".*fcitx5[^"]*")/o.launch_on_start("env -u GTK_IM_MODULE fcitx5 -d")/' "$_as" \
+        || printf '\n%s\n' "$_fcitx_launch" >>"$_as"
+    else
+      log "adding fcitx5 to autostart.lua"
+      printf '\n%s\n' "$_fcitx_launch" >>"$_as"
+    fi
   fi
 
-  # Reload/start fcitx5 so profile applies now
+  # Reload/start fcitx5 so profile applies now (no GTK_IM_MODULE on Wayland)
   if command -v fcitx5-remote >/dev/null 2>&1; then
     pkill fcitx5 >/dev/null 2>&1 || true
     sleep 1
-    fcitx5 -d --disable=notificationitem >/dev/null 2>&1 || true
+    env -u GTK_IM_MODULE fcitx5 -d >/dev/null 2>&1 || true
     sleep 1
     fcitx5-remote -r >/dev/null 2>&1 || true
   fi

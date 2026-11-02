@@ -1,7 +1,7 @@
 #!/bin/bash
 # Omarchy bar: Cloudflare WARP status (same idea as the old Waybar module).
 set -eu
-status=$(warp-cli status 2>/dev/null || true)
+status=$(warp-cli --accept-tos status 2>/dev/null || true)
 
 if echo "$status" | grep -q Connected; then
   loc=$(curl -s --max-time 2 https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null | grep '^loc=' | cut -d= -f2 || true)

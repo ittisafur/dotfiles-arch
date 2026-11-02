@@ -87,6 +87,22 @@ install_devtools() {
   _repo_add lazygit
   _repo_add lazydocker
 
+  # --- Network + local k8s ---
+  _repo_add wget
+  _repo_add minikube
+  if command -v kubectl >/dev/null 2>&1; then
+    log "kubectl present: $(command -v kubectl)"
+  elif command -v mise >/dev/null 2>&1; then
+    mise use --global kubectl@latest 2>/dev/null || warn "mise kubectl failed"
+  else
+    warn "kubectl missing — install via mise or pacman"
+  fi
+  if command -v gke-gcloud-auth-plugin >/dev/null 2>&1; then
+    log "gke-gcloud-auth-plugin present (GKE auth)"
+  else
+    warn "gke-gcloud-auth-plugin missing — install google-cloud-cli (apps module)"
+  fi
+
   # --- Languages: prefer Omarchy/mise where possible; OpenJDK via pacman too ---
   _repo_add jdk-openjdk
 
@@ -115,5 +131,6 @@ install_devtools() {
     _repo_add go
   fi
 
-  log "devtools ready: docker java rust go lazygit lazydocker foot"
+  log "devtools ready: docker java rust go lazygit lazydocker foot wget minikube"
+  log "k8s play: minikube start --driver=docker ; GKE: gcloud-hrh && kubectl get pods -A"
 }

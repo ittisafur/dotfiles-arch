@@ -2,7 +2,7 @@
 # Ensure repo at ~/dotfiles and stow packages.
 
 # Packages stowed by default (waybar + zsh intentionally excluded — bash only).
-STOW_PACKAGES="bin bash lazyvim mise tmux omarchy hyprland"
+STOW_PACKAGES="bin bash lazyvim mise tmux omarchy hyprland gcp-scripts"
 
 _stow_package() {
   _pkg=$1

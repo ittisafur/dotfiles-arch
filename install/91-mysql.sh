@@ -1,5 +1,5 @@
 # shellcheck shell=sh
-# MySQL 8 via Docker + client tools. Credentials from ~/.env.
+# MySQL 9.7 LTS via Docker + client tools. Credentials from ~/.env.
 
 _pkg_present() {
   pacman -Q "$1" >/dev/null 2>&1
@@ -87,27 +87,55 @@ EOF
   _compose_file="$DOTFILES_ROOT/devtools/mysql/docker-compose.yml"
   [ -f "$_compose_file" ] || die "missing $_compose_file"
 
+  # Major bump 8.4 → 9.7: drop old container/volume (data dir not in-place upgradeable)
   if _docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx mysql8; then
-    log "container mysql8 exists — recreating with ~/.env credentials"
+    log "removing legacy mysql8 (8.4) for MySQL 9.7 cutover"
+    _compose "$_compose_file" down 2>/dev/null || true
+    _docker rm -f mysql8 2>/dev/null || true
+    _docker volume rm mysql8_data 2>/dev/null || \
+      _docker volume rm mysql_mysql8_data 2>/dev/null || true
+  fi
+
+  if _docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx mysql97; then
+    log "container mysql97 exists — recreating with ~/.env credentials"
     _compose "$_compose_file" up -d --force-recreate
   else
-    log "starting MySQL 8 via compose"
+    log "starting MySQL 9.7.4 via compose"
     _compose "$_compose_file" up -d
   fi
 
   _i=0
-  while [ "$_i" -lt 40 ]; do
-    if _docker exec mysql8 mysqladmin ping -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD" --silent >/dev/null 2>&1; then
-      log "mysql8 ready on 127.0.0.1:3306 (user=$MYSQL_USER)"
+  while [ "$_i" -lt 60 ]; do
+    if _docker exec mysql97 mysqladmin ping -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD" --silent >/dev/null 2>&1; then
+      log "mysql97 ready on 127.0.0.1:3306 (user=$MYSQL_USER)"
       break
     fi
     _i=$((_i + 1))
     sleep 1
   done
 
+  # Official image MYSQL_USER only gets ALL on MYSQL_DATABASE — elevate to full admin
+  _docker exec mysql97 mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "
+CREATE USER IF NOT EXISTS '${MYSQL_USER}'@'%' IDENTIFIED BY '${MYSQL_PASSWORD}';
+ALTER USER '${MYSQL_USER}'@'%' IDENTIFIED BY '${MYSQL_PASSWORD}';
+GRANT ALL PRIVILEGES ON *.* TO '${MYSQL_USER}'@'%' WITH GRANT OPTION;
+FLUSH PRIVILEGES;
+" >/dev/null 2>&1 \
+    && log "granted ALL PRIVILEGES WITH GRANT OPTION to ${MYSQL_USER}@%" \
+    || warn "could not elevate ${MYSQL_USER} MySQL privileges"
+
   if [ -f "$HOME/.env" ] && ! grep -q '^MYSQL_URL=' "$HOME/.env" 2>/dev/null; then
     printf '\nMYSQL_URL=mysql://%s:%s@127.0.0.1:3306/%s\n' \
       "$MYSQL_USER" "$MYSQL_PASSWORD" "$MYSQL_DATABASE" >>"$HOME/.env"
     log "appended MYSQL_URL to ~/.env"
+  fi
+
+  if [ -x "$DOTFILES_ROOT/devtools/db-smoke.sh" ]; then
+    if "$DOTFILES_ROOT/devtools/db-smoke.sh" >/tmp/db-smoke-mysql.out 2>&1; then
+      log "db-smoke OK (after mysql)"
+    else
+      warn "db-smoke failed after mysql — see /tmp/db-smoke-mysql.out"
+      sed -n '1,20p' /tmp/db-smoke-mysql.out 2>/dev/null | while IFS= read -r _l; do log "  $_l"; done
+    fi
   fi
 }

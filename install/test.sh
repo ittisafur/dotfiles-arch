@@ -9,6 +9,7 @@ fail=0
 
 ok() { printf 'ok  - %s\n' "$*"; }
 bad() { printf 'FAIL- %s\n' "$*" >&2; fail=1; }
+warn() { printf 'warn- %s\n' "$*"; }
 
 check_cmd() {
   if command -v "$1" >/dev/null 2>&1; then
@@ -39,9 +40,12 @@ printf 'DOTFILES_ROOT=%s\n' "$DOTFILES_ROOT"
 check_cmd stow
 check_cmd bash
 check_cmd git
+check_cmd wget
 check_cmd token-set
 check_cmd token-list
 check_cmd weather-unit-toggle
+check_cmd minikube
+check_cmd kubectl
 
 check_link "$HOME/.config/hypr/monitors.lua"
 check_link "$HOME/.config/hypr/input.lua"
@@ -210,17 +214,42 @@ if [ "$_pg_ok" -eq 1 ]; then
 else
   bad "postgres18 not reachable (docker ps / pg_isready)"
 fi
+_pg_ver=""
+if [ -f "$HOME/.env" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$HOME/.env"
+  set +a
+fi
+if command -v psql >/dev/null 2>&1; then
+  _pg_ver=$(PGPASSWORD="${POSTGRES_PASSWORD:-password}" psql -h 127.0.0.1 -U "${POSTGRES_USER:-undefined}" -d postgres -Atc 'SHOW server_version;' 2>/dev/null || true)
+fi
+case "$_pg_ver" in
+  18.*) ok "postgres server_version $_pg_ver (major 18)" ;;
+  "") warn "could not read postgres server_version" ;;
+  *) bad "postgres expected major 18, got: $_pg_ver" ;;
+esac
 
-# Hermes
+# Agents: CLI default = cursor-agent; GUI = Hermes
 if command -v hermes >/dev/null 2>&1 || [ -x "$HOME/.local/bin/hermes" ]; then
-  ok "cmd hermes"
+  ok "cmd hermes (GUI)"
 else
   bad "cmd missing: hermes"
 fi
-if [ -f "$HOME/.config/omarchy/defaults/agent" ] && grep -qx hermes "$HOME/.config/omarchy/defaults/agent"; then
-  ok "default agent hermes"
+if pacman -Q hermes-desktop >/dev/null 2>&1 || command -v hermes-desktop >/dev/null 2>&1; then
+  ok "hermes-desktop (GUI)"
 else
-  bad "default agent not hermes"
+  bad "hermes-desktop missing"
+fi
+if command -v cursor-agent >/dev/null 2>&1 || [ -x "$HOME/.local/bin/cursor-agent" ]; then
+  ok "cmd cursor-agent (CLI)"
+else
+  bad "cmd missing: cursor-agent"
+fi
+if [ -f "$HOME/.config/omarchy/defaults/agent" ] && grep -qx cursor-agent "$HOME/.config/omarchy/defaults/agent"; then
+  ok "default agent cursor-agent"
+else
+  bad "default agent not cursor-agent (got: $(cat "$HOME/.config/omarchy/defaults/agent" 2>/dev/null || echo none))"
 fi
 if grep -Fq 'Hermes' "$HOME/.config/hypr/bindings.lua" 2>/dev/null; then
   ok "bindings include Hermes"
@@ -294,6 +323,13 @@ if [ -x "$HOME/.local/bin/upwork" ]; then
 else
   bad "upwork wrapper missing"
 fi
+if pacman -Q electron36-bin >/dev/null 2>&1; then
+  ok "electron36-bin (prebuilt) installed"
+elif pacman -Q electron36 >/dev/null 2>&1; then
+  printf 'warn- electron36 source package present (prefer electron36-bin)\n'
+else
+  bad "electron36-bin missing (Upwork needs it)"
+fi
 if pacman -Q upwork >/dev/null 2>&1 && pacman -Q upwork-wayland >/dev/null 2>&1; then
   ok "AUR upwork + upwork-wayland installed"
 elif pgrep -af 'yay -S.*upwork|makepkg.*electron36' >/dev/null 2>&1; then
@@ -307,6 +343,12 @@ elif pgrep -af 'yay -S.*toptracker|makepkg.*toptracker' >/dev/null 2>&1; then
   printf 'warn- AUR toptracker still building\n'
 else
   bad "toptracker missing (run: omarchy pkg aur add toptracker)"
+fi
+if [ -f "$HOME/.config/environment.d/fcitx5.conf" ] && \
+  ! grep -q '^GTK_IM_MODULE=' "$HOME/.config/environment.d/fcitx5.conf" 2>/dev/null; then
+  ok "fcitx5 env is Wayland-safe (no GTK_IM_MODULE)"
+elif [ -f "$HOME/.config/environment.d/fcitx5.conf" ]; then
+  bad "fcitx5.conf still sets GTK_IM_MODULE (unset for Wayland)"
 fi
 if grep -Fq 'GDK_SCALE' "$HOME/.config/hypr/monitors.lua" 2>/dev/null; then
   ok "monitors.lua sets GDK_SCALE"
@@ -323,12 +365,12 @@ if [ -r "$HOME/.local/share/blesh/ble.sh" ]; then
 else
   bad "ble.sh missing"
 fi
-if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx mysql8 || \
-  sudo -n docker ps --format '{{.Names}}' 2>/dev/null | grep -qx mysql8 || \
+if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx mysql97 || \
+  sudo -n docker ps --format '{{.Names}}' 2>/dev/null | grep -qx mysql97 || \
   (command -v ss >/dev/null 2>&1 && ss -ltn | grep -q ':3306'); then
-  ok "mysql8 running"
+  ok "mysql97 running"
 else
-  bad "mysql8 not reachable"
+  bad "mysql97 not reachable"
 fi
 if command -v mysql >/dev/null 2>&1 && mysql --version 2>&1 | grep -qi mariadb; then
   bad "mysql client is MariaDB — install percona-server-clients instead"
@@ -337,10 +379,40 @@ elif command -v mysql >/dev/null 2>&1; then
 else
   bad "mysql client missing"
 fi
+_mysql_ver=""
+if command -v mysql >/dev/null 2>&1; then
+  export PATH="${HOME}/.local/bin:${PATH}"
+  _mysql_ver=$(mysql -h 127.0.0.1 -P 3306 -u "${MYSQL_USER:-undefined}" -p"${MYSQL_PASSWORD:-password}" -N -e "SELECT VERSION();" 2>/dev/null | head -n1 || true)
+fi
+case "$_mysql_ver" in
+  9.7.*) ok "mysql VERSION() $_mysql_ver" ;;
+  "") warn "could not read mysql VERSION()" ;;
+  *) bad "mysql expected 9.7.x, got: $_mysql_ver" ;;
+esac
 if [ -f "$HOME/.my.cnf" ] && grep -q 'host=127.0.0.1' "$HOME/.my.cnf"; then
   ok "~/.my.cnf uses TCP 127.0.0.1"
 else
   bad "~/.my.cnf missing TCP host (bare mysql would hit local socket)"
+fi
+if [ -x "$DOTFILES_ROOT/devtools/db-smoke.sh" ]; then
+  if "$DOTFILES_ROOT/devtools/db-smoke.sh" >/tmp/db-smoke.out 2>&1; then
+    ok "db-smoke (MySQL + Postgres TCP CRUD)"
+  else
+    bad "db-smoke failed — see /tmp/db-smoke.out"
+    sed -n '1,40p' /tmp/db-smoke.out 2>/dev/null | sed 's/^/  /' || true
+  fi
+else
+  bad "missing executable $DOTFILES_ROOT/devtools/db-smoke.sh"
+fi
+if [ -x "$HOME/.local/bin/gcp/gcloud-hrh.sh" ]; then
+  ok "gcp-scripts stowed (gcloud-hrh.sh)"
+else
+  bad "missing ~/.local/bin/gcp/gcloud-hrh.sh (stow gcp-scripts)"
+fi
+if [ -x "$HOME/.local/share/nvim/molten-venv/bin/jupyter" ] || [ -x "$HOME/.local/bin/jupyter" ]; then
+  ok "jupyter (molten-venv / ~/.local/bin)"
+else
+  bad "jupyter missing — run jupyter install module"
 fi
 if command -v bw >/dev/null 2>&1; then
   ok "cmd bw"

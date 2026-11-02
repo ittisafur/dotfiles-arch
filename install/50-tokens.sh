@@ -14,6 +14,8 @@ railway:RAILWAY_TOKEN
 vercel:VERCEL_TOKEN
 supabase:SUPABASE_ACCESS_TOKEN
 resend:RESEND_API_KEY
+cf_itti:CLOUDFLARE_API_TOKEN
+cf_general:CLOUDFLARE_API_TOKEN_GENERAL
 "
 
 _token_path() {

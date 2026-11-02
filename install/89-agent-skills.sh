@@ -76,5 +76,20 @@ install_agent_skills() {
     done
   fi
 
+  # Personal skills repo (Claude / Codex / Cursor / .agents)
+  _personal="$HOME/Projects/agent-skills"
+  if [ -x "$_personal/link-skills.sh" ]; then
+    "$_personal/link-skills.sh" || warn "personal agent-skills link failed"
+  elif [ -d "$_personal/skills" ]; then
+    for _s in "$_personal/skills"/*; do
+      [ -d "$_s" ] || continue
+      [ -f "$_s/SKILL.md" ] || continue
+      _name=$(basename "$_s")
+      for _dir in $AGENT_SKILL_DIRS "$HOME/.cursor/skills"; do
+        _link_skill "$_s" "$_dir/$_name"
+      done
+    done
+  fi
+
   log "agent skill dirs ready"
 }

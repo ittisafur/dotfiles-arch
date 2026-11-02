@@ -3,7 +3,7 @@
 # Usage:
 #   FORCE=1 ./install/main.sh
 #   SKIP="apps bengali" ./install/main.sh
-#   HERMES_DEFAULT=1 FORCE=1 ./install/main.sh   # also force-set default agent
+#   HERMES_DEFAULT=1 FORCE=1 ./install/main.sh   # set Omarchy default agent to hermes (else cursor-agent)
 #
 # Dedicated agent modules (same pattern as claude-mem):
 #   85-claude-mem.sh       persistent memory
@@ -30,6 +30,8 @@ export DOTFILES_ROOT INSTALL_DIR
 . "$INSTALL_DIR/61-trackers.sh"
 . "$INSTALL_DIR/62-passwords.sh"
 . "$INSTALL_DIR/65-devtools.sh"
+. "$INSTALL_DIR/66-jupyter.sh"
+. "$INSTALL_DIR/67-gcloud.sh"
 . "$INSTALL_DIR/70-bash.sh"
 . "$INSTALL_DIR/80-bengali.sh"
 . "$INSTALL_DIR/85-claude-mem.sh"
@@ -53,6 +55,8 @@ if ! should_skip apps; then log "==> apps"; install_apps; else log "skip: apps";
 if ! should_skip trackers; then log "==> trackers"; install_trackers; else log "skip: trackers"; fi
 if ! should_skip passwords; then log "==> passwords"; install_passwords; else log "skip: passwords"; fi
 if ! should_skip devtools; then log "==> devtools"; install_devtools; else log "skip: devtools"; fi
+if ! should_skip jupyter; then log "==> jupyter"; install_jupyter; else log "skip: jupyter"; fi
+if ! should_skip gcloud; then log "==> gcloud"; install_gcloud; else log "skip: gcloud"; fi
 if ! should_skip bash; then log "==> bash"; install_bash; else log "skip: bash"; fi
 if ! should_skip bengali; then log "==> bengali"; install_bengali; else log "skip: bengali"; fi
 if ! should_skip claude-mem; then log "==> claude-mem"; install_claude_mem; else log "skip: claude-mem"; fi

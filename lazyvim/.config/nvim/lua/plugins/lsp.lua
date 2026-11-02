@@ -25,13 +25,12 @@ return {
         "gopls",
         "jdtls",
 
-        -- Formatters
+        -- Formatters (rustfmt via rustup — not in mason registry)
         "prettier",
         "black",
         "stylua",
         "shfmt",
         "phpcbf",
-        "rustfmt",
 
         -- Linters
         "eslint_d",

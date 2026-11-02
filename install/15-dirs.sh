@@ -45,6 +45,50 @@ EOF
     log "~/.env present"
   fi
 
+  # Seed local Docker DB defaults if missing (never overwrite existing keys).
+  _env_has() { grep -qE "^$1=" "$HOME/.env" 2>/dev/null; }
+  _env_append=0
+  if ! _env_has POSTGRES_USER; then
+    printf '\n# Local Docker Postgres (latest supported major)\nPOSTGRES_USER=undefined\n' >>"$HOME/.env"
+    _env_append=1
+  fi
+  if ! _env_has POSTGRES_PASSWORD; then
+    printf 'POSTGRES_PASSWORD=password\n' >>"$HOME/.env"
+    _env_append=1
+  fi
+  if ! _env_has POSTGRES_DB; then
+    printf 'POSTGRES_DB=postgres\n' >>"$HOME/.env"
+    _env_append=1
+  fi
+  if ! _env_has DATABASE_URL; then
+    printf 'DATABASE_URL=postgresql://undefined:password@127.0.0.1:5432/postgres\n' >>"$HOME/.env"
+    _env_append=1
+  fi
+  if ! _env_has MYSQL_USER; then
+    printf '\n# Local Docker MySQL 9.7 LTS\nMYSQL_USER=undefined\n' >>"$HOME/.env"
+    _env_append=1
+  fi
+  if ! _env_has MYSQL_PASSWORD; then
+    printf 'MYSQL_PASSWORD=password\n' >>"$HOME/.env"
+    _env_append=1
+  fi
+  if ! _env_has MYSQL_DATABASE; then
+    printf 'MYSQL_DATABASE=undefined\n' >>"$HOME/.env"
+    _env_append=1
+  fi
+  if ! _env_has MYSQL_ROOT_PASSWORD; then
+    printf 'MYSQL_ROOT_PASSWORD=password\n' >>"$HOME/.env"
+    _env_append=1
+  fi
+  if ! _env_has MYSQL_URL; then
+    printf 'MYSQL_URL=mysql://undefined:password@127.0.0.1:3306/undefined\n' >>"$HOME/.env"
+    _env_append=1
+  fi
+  if [ "$_env_append" -eq 1 ]; then
+    chmod 600 "$HOME/.env"
+    log "seeded DB defaults into ~/.env (undefined/password on 127.0.0.1)"
+  fi
+
   # Example template lives in the repo (no secrets).
   _example="$DOTFILES_ROOT/.env.example"
   if [ ! -f "$_example" ]; then

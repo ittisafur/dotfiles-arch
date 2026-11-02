@@ -1,14 +1,8 @@
 #!/bin/bash
 
 # gcloud-hrh.sh - Switch to HRH staging configuration and get kubectl context
-# This script switches to the HRH configuration and authenticates with kubectl
-# for the home-reading-helper GKE cluster (staging).
-#
-# NOTE: This script is sourced into the interactive shell (via alias).
-# Never use `set -e` here — it enables errexit in the parent shell and can
-# close the terminal when the prompt (e.g. Spaceship) runs a failing command.
+# Sourced into the interactive shell (via alias). Never use `set -e` here.
 
-# Preserve errexit state across sourcing
 if [[ -o errexit ]] 2>/dev/null; then
   _GCP_SAVE_ERREXIT=1
 else
@@ -19,13 +13,39 @@ set +e
 CONFIG_NAME="hrh"
 CLUSTER_NAME="home-reading-helper"
 ZONE="us-central1-a"
+ACCOUNT="ittisafur@1234homereadinghelper.org"
 
 echo "🔄 Switching to gcloud configuration: ${CONFIG_NAME}"
 gcloud config configurations activate "${CONFIG_NAME}"
+_rc=$?
+if (( _rc != 0 )); then
+  echo "❌ Failed to activate configuration ${CONFIG_NAME}"
+  (( _GCP_SAVE_ERREXIT )) && set -e
+  unset _GCP_SAVE_ERREXIT
+  return 1 2>/dev/null || exit 1
+fi
+
+# Stale OAuth shows as "credentialed" but cannot refresh — probe first
+if ! gcloud auth print-access-token >/dev/null 2>&1; then
+  echo "❌ gcloud auth for ${ACCOUNT} is expired / needs reauth."
+  echo "   Run this in your terminal (opens browser), then retry gcloud-hrh:"
+  echo "   gcloud auth login ${ACCOUNT}"
+  (( _GCP_SAVE_ERREXIT )) && set -e
+  unset _GCP_SAVE_ERREXIT
+  return 1 2>/dev/null || exit 1
+fi
 
 echo ""
 echo "🔐 Getting kubectl credentials for cluster: ${CLUSTER_NAME}"
 gcloud container clusters get-credentials "${CLUSTER_NAME}" --zone="${ZONE}"
+_rc=$?
+if (( _rc != 0 )); then
+  echo "❌ get-credentials failed (exit ${_rc})."
+  echo "   Try: gcloud auth login ${ACCOUNT} && gcloud-hrh"
+  (( _GCP_SAVE_ERREXIT )) && set -e
+  unset _GCP_SAVE_ERREXIT
+  return 1 2>/dev/null || exit 1
+fi
 
 echo ""
 echo "✅ Configuration switched and credentials obtained!"
@@ -35,6 +55,8 @@ kubectl config current-context
 echo ""
 echo "🌐 Active gcloud account:"
 gcloud config get-value account 2>/dev/null
+echo ""
+echo "Tip: pods may not be in default ns — try: kubectl get pods -A"
 
 if (( _GCP_SAVE_ERREXIT )); then
   set -e

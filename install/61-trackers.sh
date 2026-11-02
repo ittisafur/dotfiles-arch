@@ -14,7 +14,9 @@ _aur_add() {
   fi
   need_cmd omarchy
   log "AUR: $_pkg"
-  omarchy pkg aur add "$_pkg" || warn "failed: $_pkg"
+  # Prefer system python for AUR builds — mise python lacks distutils and
+  # breaks gtk2 / g-ir-scanner (TopTracker dep chain).
+  PATH="/usr/bin:/usr/local/bin:$PATH" omarchy pkg aur add "$_pkg" || warn "failed: $_pkg"
 }
 
 _repo_add() {
@@ -34,13 +36,23 @@ install_trackers() {
   # Tray indicators
   _repo_add libappindicator || _repo_add libappindicator-gtk3 || true
 
-  # AUR desktop binaries (NOT webapps)
+  # Prebuilt Electron for Upwork — avoids multi-hour electron36 Chromium compile
+  log "AUR: electron36-bin (prebuilt provides electron36; skips Chromium source build)"
+  _aur_add electron36-bin
+
+  # Upwork first (needs electron36 provider), then Wayland helper
   _aur_add upwork
   _aur_add upwork-wayland
+
+  # TopTracker = Qt RPM; AUR pulls gtk2 / libappindicator-gtk2 (build with system python)
+  log "AUR: toptracker (Qt RPM; gtk2 AUR deps may take a few minutes)"
   _aur_add toptracker
 
   if ! command -v toptracker >/dev/null 2>&1 && [ ! -x /opt/toptracker/bin/TopTracker ]; then
     warn "toptracker binary missing after AUR install — check /opt/toptracker"
+  fi
+  if _pkg_present toptracker && ! _pkg_present libappindicator-gtk2; then
+    warn "toptracker installed without libappindicator-gtk2 — tray may be incomplete"
   fi
 
   # Remove mistaken Toptal webapp launcher if present
@@ -70,5 +82,5 @@ install_trackers() {
   update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
   omarchy refresh applications >/dev/null 2>&1 || true
 
-  log "trackers module finished (AUR: upwork, upwork-wayland, toptracker)"
+  log "trackers module finished (AUR: electron36-bin, toptracker, upwork, upwork-wayland)"
 }

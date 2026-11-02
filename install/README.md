@@ -1,5 +1,7 @@
 # Omarchy bootstrap installer
 
+One script for a cold machine:
+
 ```sh
 git clone https://github.com/ittisafur/dotfiles-arch.git ~/dotfiles
 cd ~/dotfiles
@@ -7,50 +9,119 @@ FORCE=1 ./install/main.sh
 ./install/test.sh
 ```
 
-`FORCE=1` is non-interactive and adds you to the `docker` group (needs reboot once).
+`FORCE=1` is non-interactive and adds you to the `docker` group (log out/in once).  
+`dirs` seeds `~/.env` with local DB defaults (`undefined` / `password`) if those keys are missing.
+
+After bootstrap, `test.sh` checks MySQL **9.7.x**, Postgres **18.x**, `db-smoke` CRUD, gcp-scripts, and jupyter.
+
+### Manual once (cannot automate)
+- `gcloud auth login` for each Google account (see gcloud section)
+- Docker group membership after first FORCE install
+
+```sh
+SKIP="apps bengali" ./install/main.sh
+FORCE=1 SKIP="apps" ./install/main.sh
+FORCE_DB_RESET=1 …   # wipe Postgres/MySQL volumes (destructive)
+```
 
 ## Modules
 
 | SKIP name | What it does |
 |-----------|--------------|
 | `deps` | Install `stow` |
-| `dirs` | Create `~/Works`, `~/Projects`, `~/.env`, `~/.tokens`, … |
-| `dotfiles` | Stow `bin bash lazyvim mise tmux omarchy hyprland` |
+| `dirs` | Create `~/Works`, `~/Projects`, `~/.env` (+ DB defaults), `~/.tokens`, … |
+| `dotfiles` | Stow `bin bash lazyvim mise tmux omarchy hyprland gcp-scripts` |
 | `hypr` | Wire `hypr.personal`, reload Hyprland |
 | `bar` | Quickshell bar scripts + `omarchy restart shell` |
 | `tokens` | `~/.tokens` + bash `exports.sh` (gitignored) |
-| `apps` | Beekeeper, WARP, Mailspring, Slack, Postman, aws/gcloud, webapps |
-| `trackers` | AUR binaries: Upwork + upwork-wayland, TopTracker (Toptal) |
+| `apps` | Beekeeper, WARP, Mailspring, Slack, Postman, aws/gcloud, cloudflared, webapps |
+| `trackers` | AUR: `electron36-bin` (prebuilt) + Upwork + upwork-wayland + TopTracker |
 | `passwords` | Bitwarden + 1Password (GUI and CLI) |
-| `devtools` | Docker, OpenJDK, Rust, Go, lazygit, lazydocker, **foot** default |
+| `devtools` | Docker, OpenJDK, Rust, Go, lazygit, lazydocker, **foot**, wget, **minikube** |
+| `jupyter` | Shared molten-venv (pynvim/jupytext/jupyterlab) + `~/.local/bin/jupyter` |
+| `gcloud` | Named configs + aliases (`gcloud-personal` / `hrh` / `rnd` / `hrh-support`) |
 | `bash` | Personal bash layer in `~/.bashrc` |
 | `bengali` | OpenBangla + fcitx5; `im-toggle` / `SUPER+SHIFT+I` |
 | `claude-mem` | Claude-Mem for Cursor + Claude Code (local provider) |
-| `hermes` | Full Hermes Agent: desktop+CLI, prefs, secrets sync, hub skills; default agent |
-| `claude-plugins` | Official Claude plugins (commit/feature-dev/LSP/security/plugin-dev/…) |
+| `hermes` | Hermes Desktop + CLI (GUI); Omarchy CLI default stays **cursor-agent** unless `HERMES_DEFAULT=1` |
+| `claude-plugins` | Official Claude plugins (commit-commands / feature-dev / …) |
 | `claude-skills` | Anthropic skill packs (document / example / claude-api) |
 | `agent-skills` | Cross-link Omarchy + Cursor skills into Claude/Hermes/Codex |
-| `postgres` | Docker Postgres 18; creds from `~/.env` |
-| `mysql` | Docker MySQL 8; creds from `~/.env` |
+| `postgres` | Docker Postgres **18.6** (latest supported major); creds from `~/.env` |
+| `mysql` | Docker MySQL **9.7.4** LTS; creds from `~/.env` (`undefined` = full admin) |
 
-Agent modules live as dedicated files (same idea as Claude-Mem):
+## Agents
 
-- [`85-claude-mem.sh`](85-claude-mem.sh) — memory worker
-- [`86-hermes.sh`](86-hermes.sh) — Hermes full setup; prefs in [`../hermes/preferences.yaml`](../hermes/preferences.yaml)
-- [`87-claude-plugins.sh`](87-claude-plugins.sh) — Claude Code plugins
-- [`88-claude-skills.sh`](88-claude-skills.sh) — Anthropic document/example skills
-- [`89-agent-skills.sh`](89-agent-skills.sh) — skill symlinks across agents
+| Role | Tool |
+|------|------|
+| CLI default (`omarchy agent` / `agent`) | **cursor-agent** |
+| GUI | **Hermes** (`hermes-desktop` / `SUPER+SHIFT+H` / `hermes-ui`) |
+
+Force Hermes as Omarchy default only with `HERMES_DEFAULT=1`.
+
+## Kubernetes
 
 ```sh
-SKIP="apps bengali" ./install/main.sh
-FORCE=1 SKIP="apps" ./install/main.sh
+# Local playground
+minikube start --driver=docker   # alias: mk
+kubectl get nodes
+
+# GKE (HRH) after: gcloud auth login ittisafur@1234homereadinghelper.org
+gcloud-hrh
+kubectl get pods -A
 ```
+
+## Jupyter (nvim + browser)
+
+Shared venv: `~/.local/share/nvim/molten-venv`. Open `.ipynb` → `,jj` → `,jr`; browser: `jupyter lab`.
+
+## gcloud accounts
+
+| Alias | Config | Account | Project |
+|-------|--------|---------|---------|
+| `gcloud-personal` | `personal` | `ittisafur@gmail.com` | `ittisafurdotcom` |
+| `gcloud-hrh` | `hrh` | `ittisafur@1234homereadinghelper.org` | `focal-slice-442417-n1` |
+| `gcloud-rnd` | `gcloud-rnd` | `support@1234homereadinghelper.org` | `research-n-develop504720-f5` |
+| `gcloud-hrh-support` | `gcloud-hrh-support` | `support@1234homereadinghelper.org` | `letters-app-445622` |
+
+One-time auth: `gcloud auth login <email>` for each of the three accounts (support covers rnd + hrh-support).
+
+## Local DB (CLI + Beekeeper)
+
+| | MySQL | Postgres |
+|---|---|---|
+| Image | `mysql:9.7.4` (`mysql97`) | `postgres:18.6` (`postgres18`) |
+| Host | `127.0.0.1` (not `localhost`) | `127.0.0.1` |
+| Port | `3306` | `5432` |
+| User / password | from `~/.env` | from `~/.env` |
+| SSL | off | prefer off |
+
+Postgres has no “LTS” brand — each major is supported ~5 years; **18.6** is the current latest supported major. MySQL **9.7** is the LTS line (local pin 9.7.4; Cloud SQL may be 9.7.2).
+
+```sh
+~/dotfiles/devtools/db-smoke.sh
+```
+
+Agent modules:
+
+- [`85-claude-mem.sh`](85-claude-mem.sh) — memory worker
+- [`86-hermes.sh`](86-hermes.sh) — Hermes full setup
+- [`87-claude-plugins.sh`](87-claude-plugins.sh) — Claude Code plugins
+- [`88-claude-skills.sh`](88-claude-skills.sh) — Anthropic skill packs
+- [`89-agent-skills.sh`](89-agent-skills.sh) — skill symlinks across agents
 
 ## Secrets (never in git)
 
-1. Fill **`~/.env`** (`KEY=value`) — created by `dirs`, mode 600.
+1. Fill **`~/.env`** (`KEY=value`) — created/seeded by `dirs`, mode 600.
 2. Or use **`token-set <name>`** → `~/.tokens/.<name>`.
-3. Repo only has [`.env.example`](../.env.example). `.env` / `exports.sh` / `.tokens/` are gitignored.
+3. Repo only has [`.env.example`](../.env.example).
+
+Cloudflare API tokens (not WARP):
+
+| token-set name | Env var | Use |
+|----------------|---------|-----|
+| `cf_itti` | `CLOUDFLARE_API_TOKEN` | Superadmin / wrangler & CF API |
+| `cf_general` | `CLOUDFLARE_API_TOKEN_GENERAL` | Developer / lower privilege |
 
 ## Weather °C / °F
 

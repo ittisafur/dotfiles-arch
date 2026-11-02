@@ -1,8 +1,10 @@
-# Local MySQL 8 — credentials from host env / ~/.env (never commit secrets).
+# Local MySQL 9.7 LTS — credentials from host env / ~/.env (never commit secrets).
+# Pinned 9.7.4 (Cloud SQL may be 9.7.2 on the same LTS line).
+# Limits sized for a ~12-thread / 24GB host: leave headroom for desktop + agents.
 services:
   mysql:
-    image: mysql:8.4
-    container_name: mysql8
+    image: mysql:9.7.4
+    container_name: mysql97
     restart: unless-stopped
     ports:
       - "127.0.0.1:3306:3306"
@@ -12,10 +14,15 @@ services:
       MYSQL_PASSWORD: ${MYSQL_PASSWORD}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-undefined}
     volumes:
-      - mysql8_data:/var/lib/mysql
+      - mysql97_data:/var/lib/mysql
+      - ./init:/docker-entrypoint-initdb.d:ro
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=1536M
+    cpus: 3.0
+    mem_limit: 3g
+    mem_reservation: 512m
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p$$MYSQL_ROOT_PASSWORD"]
       interval: 5s
@@ -24,4 +31,4 @@ services:
       start_period: 30s
 
 volumes:
-  mysql8_data:
+  mysql97_data:

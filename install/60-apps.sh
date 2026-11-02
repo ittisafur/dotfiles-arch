@@ -76,6 +76,18 @@ install_apps() {
     _aur_add cloudflare-warp-bin
   fi
   _ensure_warp_service
+  if command -v warp-cli >/dev/null 2>&1; then
+    warp-cli --accept-tos registration show >/dev/null 2>&1 || \
+      warp-cli --accept-tos registration new >/dev/null 2>&1 || \
+      warn "warp registration: run: warp-cli --accept-tos registration new"
+  fi
+
+  # --- cloudflared (tunnels / Access CLI; no tunnel auto-created) ---
+  if command -v cloudflared >/dev/null 2>&1 || _pkg_present cloudflared; then
+    log "cloudflared present"
+  else
+    _repo_add cloudflared || _aur_add cloudflared
+  fi
 
   # --- Mail ---
   if command -v mailspring >/dev/null 2>&1 || _pkg_present mailspring-bin || _pkg_present mailspring; then

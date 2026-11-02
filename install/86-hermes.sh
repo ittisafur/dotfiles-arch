@@ -221,18 +221,22 @@ EOF
     fi
   fi
 
-  # Default Omarchy agent = hermes (stowed file preferred)
-  if [ -L "$HOME/.config/omarchy/defaults/agent" ]; then
-    log "default agent file already managed by stow: $(cat "$HOME/.config/omarchy/defaults/agent" 2>/dev/null)"
+  # CLI default agent is cursor-agent (stowed). Only force hermes when HERMES_DEFAULT=1.
+  # Hermes remains the GUI (hermes-desktop / SUPER+SHIFT+H).
+  if [ "${HERMES_DEFAULT:-0}" = "1" ]; then
+    if [ -L "$HOME/.config/omarchy/defaults/agent" ]; then
+      log "HERMES_DEFAULT=1 but agent file is stowed: $(cat "$HOME/.config/omarchy/defaults/agent" 2>/dev/null)"
+    else
+      ensure_dir "$HOME/.config/omarchy/defaults"
+      printf 'hermes\n' >"$HOME/.config/omarchy/defaults/agent"
+      log "set ~/.config/omarchy/defaults/agent -> hermes (HERMES_DEFAULT=1)"
+    fi
+    if [ -n "${DOTFILES_ROOT:-}" ] && [ -d "$DOTFILES_ROOT/omarchy" ]; then
+      ensure_dir "$DOTFILES_ROOT/omarchy/.config/omarchy/defaults"
+      printf 'hermes\n' >"$DOTFILES_ROOT/omarchy/.config/omarchy/defaults/agent"
+    fi
   else
-    printf 'hermes\n' >"$HOME/.config/omarchy/defaults/agent"
-    log "set ~/.config/omarchy/defaults/agent -> hermes"
-  fi
-
-  # Also ensure stowed copy in repo stays hermes
-  if [ -n "${DOTFILES_ROOT:-}" ] && [ -d "$DOTFILES_ROOT/omarchy" ]; then
-    ensure_dir "$DOTFILES_ROOT/omarchy/.config/omarchy/defaults"
-    printf 'hermes\n' >"$DOTFILES_ROOT/omarchy/.config/omarchy/defaults/agent"
+    log "Omarchy CLI default agent left as cursor-agent (Hermes = GUI only)"
   fi
 
   log "hermes: $(hermes --version 2>/dev/null | head -n1 || printf 'ok')"
