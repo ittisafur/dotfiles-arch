@@ -28,6 +28,7 @@ export DOTFILES_ROOT INSTALL_DIR
 . "$INSTALL_DIR/50-tokens.sh"
 . "$INSTALL_DIR/60-apps.sh"
 . "$INSTALL_DIR/61-trackers.sh"
+. "$INSTALL_DIR/63-tailscale.sh"
 . "$INSTALL_DIR/62-passwords.sh"
 . "$INSTALL_DIR/65-devtools.sh"
 . "$INSTALL_DIR/66-jupyter.sh"
@@ -53,6 +54,7 @@ if ! should_skip bar; then log "==> bar"; install_bar; else log "skip: bar"; fi
 if ! should_skip tokens; then log "==> tokens"; install_tokens; else log "skip: tokens"; fi
 if ! should_skip apps; then log "==> apps"; install_apps; else log "skip: apps"; fi
 if ! should_skip trackers; then log "==> trackers"; install_trackers; else log "skip: trackers"; fi
+if ! should_skip tailscale; then log "==> tailscale"; install_tailscale; else log "skip: tailscale"; fi
 if ! should_skip passwords; then log "==> passwords"; install_passwords; else log "skip: passwords"; fi
 if ! should_skip devtools; then log "==> devtools"; install_devtools; else log "skip: devtools"; fi
 if ! should_skip jupyter; then log "==> jupyter"; install_jupyter; else log "skip: jupyter"; fi

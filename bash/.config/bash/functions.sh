@@ -27,3 +27,9 @@ extract() {
 ghpr() {
   gh pr create --title "$1" --base "$2"
 }
+
+# OAuth login cannot run while CLOUDFLARE_API_TOKEN is exported (from ~/.tokens).
+# Usage: wrangler-login   # same flags as `wrangler login`
+wrangler-login() {
+  env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_API_TOKEN_GENERAL wrangler login "$@"
+}

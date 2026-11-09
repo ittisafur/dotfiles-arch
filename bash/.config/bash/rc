@@ -15,6 +15,10 @@ export HISTCONTROL=ignoreboth:erasedups
 export HISTTIMEFORMAT='%F %T '
 shopt -s histappend
 shopt -s cmdhist
+# Bare directory name → cd (zsh AUTO_CD equivalent); resolve names under ~/Works
+shopt -s autocd
+shopt -s cdspell
+export CDPATH=".:$HOME/Works"
 # Append after every command so other shells see history sooner
 PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND;}history -a"
 
@@ -26,9 +30,16 @@ fi
 
 # ble.sh — autosuggestions + syntax highlight (Zap zsh-autosuggestions equivalent)
 # Installed by install/70-bash.sh into ~/.local/share/blesh
+# Must clear suppress BEFORE sourcing: default=1 redirects fd2 to /dev/null or a
+# capture file, so git/gh/uv/cargo progress on stderr never reaches the terminal.
+# Also set in ~/.blerc for ble-attach / reload paths.
+# Load with --attach=none, then ble-attach at end of rc (ble's documented pattern).
+# Never redirect ble-attach's stderr: it saves current fd2 as the command stderr
+# stream — `ble-attach 2>/dev/null` permanently silences every later command.
 if [ -r "$HOME/.local/share/blesh/ble.sh" ]; then
+  bleopt_internal_suppress_bash_output=
   # shellcheck disable=SC1090
-  . "$HOME/.local/share/blesh/ble.sh" --attach=prompt
+  . "$HOME/.local/share/blesh/ble.sh" --attach=none
 fi
 
 # mise (tools: gcloud, node, etc.)
@@ -58,7 +69,9 @@ export VISUAL="${VISUAL:-nvim}"
 export AWS_PROFILE="${AWS_PROFILE:-ittisafur-aws}"
 export AWS_REGION="${AWS_REGION:-us-east-1}"
 
-# ble.sh attach (must be last)
-if [[ ${BLE_VERSION-} ]]; then
-  ble-attach 2>/dev/null || true
-fi
+# Progress bars for git/gh/cargo/dotnet/npm/uv/pip (interactive TTY only)
+# shellcheck disable=SC1090
+[ -r "$HOME/.config/bash/progress.sh" ] && . "$HOME/.config/bash/progress.sh"
+
+# ble.sh attach (must be last; no stderr redirect — see comment above)
+[[ ${BLE_VERSION-} ]] && ble-attach

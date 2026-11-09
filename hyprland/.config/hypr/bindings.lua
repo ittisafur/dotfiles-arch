@@ -97,3 +97,20 @@ o.bind("SUPER + CTRL + ALT + 0", "Reset cursor zoom", function()
   hl.config({ cursor = { zoom_factor = 1 } })
 end)
 o.bind("SUPER + CTRL + ALT + R", "Reset monitor scale", "omarchy-hyprland-monitor-scaling 1")
+
+-- Classic global workspaces (override Omarchy per-monitor Super+N blocks).
+-- HDMI owns 1/3–6, DVI owns 2/7–10 — see hypr/monitors.lua pins.
+for n = 1, 10 do
+  local key = "code:" .. tostring(n + 9)
+  o.rebind("SUPER + " .. key, "Switch to workspace " .. n, hl.dsp.focus({ workspace = tostring(n) }))
+  o.rebind(
+    "SUPER + SHIFT + " .. key,
+    "Move window to workspace " .. n,
+    hl.dsp.window.move({ workspace = tostring(n) })
+  )
+  o.rebind(
+    "SUPER + SHIFT + ALT + " .. key,
+    "Move window silently to workspace " .. n,
+    hl.dsp.window.move({ workspace = tostring(n), follow = false })
+  )
+end

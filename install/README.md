@@ -36,6 +36,7 @@ FORCE_DB_RESET=1 …   # wipe Postgres/MySQL volumes (destructive)
 | `tokens` | `~/.tokens` + bash `exports.sh` (gitignored) |
 | `apps` | Beekeeper, WARP, Mailspring, Slack, Postman, aws/gcloud, cloudflared, webapps |
 | `trackers` | AUR: `electron36-bin` (prebuilt) + Upwork + upwork-wayland + TopTracker |
+| `tailscale` | Package + `tailscaled` + operator + Taildrop receive + bar plugin + admin webapp (login non-blocking; optional `TAILSCALE_AUTHKEY`) |
 | `passwords` | Bitwarden + 1Password (GUI and CLI) |
 | `devtools` | Docker, OpenJDK, Rust, Go, lazygit, lazydocker, **foot**, wget, **minikube** |
 | `jupyter` | Shared molten-venv (pynvim/jupytext/jupyterlab) + `~/.local/bin/jupyter` |

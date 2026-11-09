@@ -28,3 +28,41 @@ for _, id in ipairs({ "2", "7", "8", "9", "10" }) do
     persistent = true,
   })
 end
+
+-- Omarchy's monitor-workspaces.lua remaps Super+N into per-monitor blocks and
+-- reconciles on reload/plug. Re-assert classic global pins after every reconcile.
+local pins = {
+  ["1"] = hdmi,
+  ["3"] = hdmi,
+  ["4"] = hdmi,
+  ["5"] = hdmi,
+  ["6"] = hdmi,
+  ["2"] = dvi,
+  ["7"] = dvi,
+  ["8"] = dvi,
+  ["9"] = dvi,
+  ["10"] = dvi,
+}
+
+local function pin_workspaces()
+  for id, mon in pairs(pins) do
+    hl.dispatch(hl.dsp.workspace.move({ workspace = id, monitor = mon }))
+  end
+end
+
+if o.workspaces and type(o.workspaces.reconcile) == "function" then
+  local original_reconcile = o.workspaces.reconcile
+  o.workspaces.reconcile = function(...)
+    original_reconcile(...)
+    pin_workspaces()
+  end
+end
+
+local function pin_soon()
+  hl.timer(pin_workspaces, { type = "oneshot", timeout = 50 })
+end
+
+hl.on("hyprland.start", pin_soon)
+hl.on("config.reloaded", pin_soon)
+-- Apply once for the current session after this file loads.
+pin_soon()

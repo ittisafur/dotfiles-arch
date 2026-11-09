@@ -1,0 +1,5 @@
+# ble.sh config (auto-sourced when ble.sh loads).
+# Keep stderr on the real TTY so git/gh/uv/cargo/pnpm progress is visible.
+# Default internal_suppress_bash_output=1 redirects fd2 to a capture file or
+# /dev/null during line editing; if command restore fails, installs look silent.
+bleopt internal_suppress_bash_output=

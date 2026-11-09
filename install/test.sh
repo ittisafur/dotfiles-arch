@@ -365,6 +365,54 @@ if [ -r "$HOME/.local/share/blesh/ble.sh" ]; then
 else
   bad "ble.sh missing"
 fi
+# Regression: live ble-attach must not redirect stderr (silences every later command).
+# Ignore comments — the fix docs mention `ble-attach 2>/dev/null` as the anti-pattern.
+# Use `grep --` so patterns starting with -- are not treated as options.
+_rc_bash="$DOTFILES_ROOT/bash/.config/bash/rc"
+if [ -f "$_rc_bash" ] &&
+  grep -E -- '^[^#]*ble-attach[[:space:]]+2>' "$_rc_bash" >/dev/null 2>&1; then
+  bad "bash rc redirects ble-attach stderr (silences command output)"
+elif [ -f "$_rc_bash" ] && grep -Fq -- '--attach=none' "$_rc_bash" &&
+  grep -E -- '^[^#]*ble-attach([[:space:]]|$)' "$_rc_bash" >/dev/null 2>&1; then
+  ok "bash rc: ble --attach=none + plain ble-attach"
+else
+  bad "bash rc missing --attach=none / ble-attach pattern"
+fi
+if [ -f "$HOME/.blerc" ] && grep -Fq 'internal_suppress_bash_output' "$HOME/.blerc"; then
+  ok "~/.blerc clears internal_suppress_bash_output"
+else
+  warn "~/.blerc missing suppress clear (optional)"
+fi
+if [ -f "$DOTFILES_ROOT/bash/.config/bash/progress.sh" ]; then
+  ok "progress.sh present"
+else
+  bad "progress.sh missing"
+fi
+# Tailscale
+if command -v tailscale >/dev/null 2>&1; then
+  ok "cmd tailscale"
+else
+  bad "cmd missing: tailscale"
+fi
+if systemctl is-active --quiet tailscaled.service 2>/dev/null; then
+  ok "tailscaled active"
+else
+  bad "tailscaled not active"
+fi
+if command -v tailscale >/dev/null 2>&1 &&
+  tailscale debug prefs 2>/dev/null | grep -Fq "\"OperatorUser\": \"$USER\""; then
+  ok "tailscale operator=$USER"
+else
+  bad "tailscale operator is not $USER"
+fi
+if command -v tailscale >/dev/null 2>&1; then
+  _ts_state=$(tailscale status --json 2>/dev/null | sed -n 's/.*"BackendState"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)
+  case "$_ts_state" in
+    Running|Starting) ok "tailscale BackendState=$_ts_state" ;;
+    NeedsLogin|"") warn "tailscale logged out — run: tailscale up --accept-routes" ;;
+    *) warn "tailscale BackendState=${_ts_state:-unknown}" ;;
+  esac
+fi
 if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx mysql97 || \
   sudo -n docker ps --format '{{.Names}}' 2>/dev/null | grep -qx mysql97 || \
   (command -v ss >/dev/null 2>&1 && ss -ltn | grep -q ':3306'); then
