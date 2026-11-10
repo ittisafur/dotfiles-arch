@@ -63,6 +63,8 @@ fi
 [ -r "$HOME/.config/bash/aliases.sh" ] && . "$HOME/.config/bash/aliases.sh"
 # shellcheck disable=SC1090
 [ -r "$HOME/.config/bash/functions.sh" ] && . "$HOME/.config/bash/functions.sh"
+# shellcheck disable=SC1090
+[ -r "$HOME/.config/bash/tmux-dev.sh" ] && . "$HOME/.config/bash/tmux-dev.sh"
 
 export EDITOR="${EDITOR:-nvim}"
 export VISUAL="${VISUAL:-nvim}"

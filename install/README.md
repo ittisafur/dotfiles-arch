@@ -14,6 +14,16 @@ FORCE=1 ./install/main.sh
 
 After bootstrap, `test.sh` checks MySQL **9.7.x**, Postgres **18.x**, `db-smoke` CRUD, gcp-scripts, and jupyter.
 
+### Remote WSL GPU (`ittisafur` / user `itti`)
+
+Omarchy module `remote-wsl` writes `~/.ssh/config` Hosts `wsl`/`win`/`ittisafur` and ensures an ed25519 key. On the Windows PC, run Tailscale **inside WSL** and:
+
+```sh
+REMOTE_SSH_PUBKEY='ssh-ed25519 …' ./install/wsl/bootstrap.sh
+```
+
+See [`install/wsl/README.md`](wsl/README.md). Verify: `ssh wsl 'whoami; nvidia-smi -L'`.
+
 ### Manual once (cannot automate)
 - `gcloud auth login` for each Google account (see gcloud section)
 - Docker group membership after first FORCE install
@@ -37,6 +47,7 @@ FORCE_DB_RESET=1 …   # wipe Postgres/MySQL volumes (destructive)
 | `apps` | Beekeeper, WARP, Mailspring, Slack, Postman, aws/gcloud, cloudflared, webapps |
 | `trackers` | AUR: `electron36-bin` (prebuilt) + Upwork + upwork-wayland + TopTracker |
 | `tailscale` | Package + `tailscaled` + operator + Taildrop receive + bar plugin + admin webapp (login non-blocking; optional `TAILSCALE_AUTHKEY`) |
+| `remote-wsl` | Client ed25519 key + `~/.ssh/config` Hosts `wsl`/`win`/`ittisafur` (User `itti`; override `REMOTE_WSL_HOST` / `REMOTE_WSL_USER`). WSL host setup: `install/wsl/` |
 | `passwords` | Bitwarden + 1Password (GUI and CLI) |
 | `devtools` | Docker, OpenJDK, Rust, Go, lazygit, lazydocker, **foot**, wget, **minikube** |
 | `jupyter` | Shared molten-venv (pynvim/jupytext/jupyterlab) + `~/.local/bin/jupyter` |

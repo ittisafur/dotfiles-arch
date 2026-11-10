@@ -75,7 +75,7 @@ install_dotfiles() {
         ;;
       bash)
         ensure_dir "$HOME/.config/bash"
-        for _f in rc aliases.sh functions.sh; do
+        for _f in rc aliases.sh functions.sh tmux-dev.sh progress.sh; do
           _p="$HOME/.config/bash/$_f"
           if [ -e "$_p" ] && [ ! -L "$_p" ]; then
             backup_path "$_p"

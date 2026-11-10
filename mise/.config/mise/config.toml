@@ -10,6 +10,7 @@ kubectl = "latest"
 node = "24"
 pandoc = "latest"
 pnpm = "latest"
+# Keep minor pin; avoid freethreaded builds (missing lib/ on older mise).
 python = "3.13"
 railway = "latest"
 rust = "latest"
@@ -18,8 +19,10 @@ terraform = "latest"
 tmux = "latest"
 usage = "latest"
 uv = "latest"
+# vercel npm backend needs node on PATH first; install after node.
 vercel = "latest"
 wrangler = "latest"
 
-[settings.upgrade]
-auto_prune = false
+[settings]
+# Prefer non-freethreaded python-build-standalone (fixes "missing lib directory").
+python.precompiled_flavor = "install_only_stripped"

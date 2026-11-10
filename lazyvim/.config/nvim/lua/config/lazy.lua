@@ -33,6 +33,11 @@ require("lazy").setup({
     -- version = "*", -- try installing the latest stable version for plugins that support semver
   },
   install = { colorscheme = { "tokyonight", "habamax" } },
+  -- rest.nvim pulls luarocks/hererocks; skip on hosts without luarocks (e.g. WSL).
+  rocks = {
+    enabled = false,
+    hererocks = false,
+  },
   checker = {
     enabled = true, -- check for plugin updates periodically
     notify = false, -- notify on update

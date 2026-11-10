@@ -413,6 +413,25 @@ if command -v tailscale >/dev/null 2>&1; then
     *) warn "tailscale BackendState=${_ts_state:-unknown}" ;;
   esac
 fi
+# remote-wsl client (SSH key + marked config block; no live SSH)
+if [ -f "$HOME/.ssh/id_ed25519" ] && [ -f "$HOME/.ssh/id_ed25519.pub" ]; then
+  ok "ssh ed25519 keypair"
+else
+  bad "missing ~/.ssh/id_ed25519(.pub) — run remote-wsl module"
+fi
+if [ -f "$HOME/.ssh/config" ] &&
+  grep -Fq '# BEGIN remote-wsl (dotfiles)' "$HOME/.ssh/config" &&
+  grep -Fq '# END remote-wsl (dotfiles)' "$HOME/.ssh/config" &&
+  grep -Eq '^Host[[:space:]].*\bwsl\b' "$HOME/.ssh/config"; then
+  ok "ssh config remote-wsl block"
+else
+  bad "missing ~/.ssh/config remote-wsl block — run remote-wsl module"
+fi
+if [ -f "$DOTFILES_ROOT/install/wsl/bootstrap.sh" ]; then
+  ok "install/wsl/bootstrap.sh present"
+else
+  bad "missing install/wsl/bootstrap.sh"
+fi
 if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx mysql97 || \
   sudo -n docker ps --format '{{.Names}}' 2>/dev/null | grep -qx mysql97 || \
   (command -v ss >/dev/null 2>&1 && ss -ltn | grep -q ':3306'); then
