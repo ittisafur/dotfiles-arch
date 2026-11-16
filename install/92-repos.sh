@@ -25,6 +25,8 @@ install_repos() {
       continue
     fi
     ensure_dir "$(dirname "$_dest")"
+    # A fresh machine has the GitHub token (gh credential helper) but no GitHub-authorized SSH key.
+    case "$_url" in git@github.com:*) _url="https://github.com/${_url#git@github.com:}" ;; esac
     log "clone: $_path"
     if ! GIT_TERMINAL_PROMPT=0 git clone --quiet "$_url" "$_dest"; then
       warn "clone failed: $_path (private repo? run gh auth login / restore ~/.tokens first)"
