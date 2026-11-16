@@ -163,7 +163,7 @@ fetch_bundle() { # $1 url, $2 dest
            fi ;;
       esac
       _hc=$(printf 'header = "X-Boot-OTP: %s"\n' "$_code" \
-        | curl -sS -K - -D "$_out.hdr" -o "$_out" -w '%{http_code}' "$_url") || die "could not reach $_url"
+        | curl -sS --proto '=https' --proto-redir '=https' -K - -D "$_out.hdr" -o "$_out" -w '%{http_code}' "$_url") || die "could not reach $_url"
     fi
     case "$_hc" in
       200) CODE_AT=
