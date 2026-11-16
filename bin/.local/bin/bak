@@ -29,6 +29,8 @@
 # (.restic_repository2). Values are never printed.
 
 set -euo pipefail
+# Everything bak writes (staged claude-mem copies, locks, local repo) is private to this user.
+umask 077
 
 # Optional config file: only BAK_* assignments, never executed, never overrides the environment.
 _envf=${BAK_ENV_FILE:-$HOME/.config/backup/bak.env}
@@ -129,7 +131,7 @@ setup_password() {
   # one password for both repos (restic copy reads the source with the FROM_* variants)
   [ -z "${RESTIC_PASSWORD_FILE:-}" ] || export RESTIC_FROM_PASSWORD_FILE=$RESTIC_PASSWORD_FILE
   [ -z "${RESTIC_PASSWORD:-}" ] || export RESTIC_FROM_PASSWORD=$RESTIC_PASSWORD
-  mkdir -p "$STATE_DIR"
+  mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
 }
 
 use_local() { export RESTIC_REPOSITORY=$LOCAL_REPO; }
@@ -238,6 +240,7 @@ stage_claude_mem() {
     if [ -f "$new/claude-mem/claude-mem.db" ]; then sqlite_tables_counts "$new/claude-mem/claude-mem.db" >"$new/meta/rowcounts.tsv"; fi
     if [ -f "$CLAUDE_MEM_DIR/settings.json" ]; then cp -p "$CLAUDE_MEM_DIR/settings.json" "$new/claude-mem/settings.json"; fi
     if [ -d "$CLAUDE_MEM_DIR/corpora" ]; then cp -a "$CLAUDE_MEM_DIR/corpora" "$new/claude-mem/corpora"; fi
+    chmod -R u+rwX,go-rwx "$new"   # cp -a keeps source modes (umask does not apply); staging stays owner-only
   else
     warn "no claude-mem dir at $CLAUDE_MEM_DIR (skipped)"
   fi
