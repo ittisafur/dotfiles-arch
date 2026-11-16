@@ -14,6 +14,13 @@ install_passwords() {
 
   export PATH="$HOME/.local/bin:$PATH"
 
+  # bitwarden-cli needs nodejs-lts-jod, which conflicts with the `nodejs` that AUR build deps (apps module)
+  # leave installed, so the pacman install can fail on a fresh image. Fall back to the npm package.
+  if ! command -v bw >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+    log "bw: pacman package unavailable, installing @bitwarden/cli via npm into ~/.local"
+    npm install -g --prefix "$HOME/.local" @bitwarden/cli || warn "npm install @bitwarden/cli failed"
+  fi
+
   if command -v bw >/dev/null 2>&1; then
     log "bw: $(bw --version 2>/dev/null | head -n1 || printf 'ok')"
   else
