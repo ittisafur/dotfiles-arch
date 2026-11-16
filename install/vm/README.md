@@ -43,11 +43,14 @@ Exit code 0 only if both `main.sh` and `test.sh` succeed. `KEEP=1` leaves the VM
 ```sh
 install/vm/setup-host.sh            # wrapper over install/94-virt.sh (packages, libvirtd.socket, groups, default net, nocow)
 # log out/in once so the libvirt group applies
-install/vm/create-golden.sh         # virt-install (VM_CPUS=10 VM_RAM_MB=12288 by default); you click through the Omarchy installer ONCE in virt-manager (~10 min)
-#   inside the VM: sudo systemctl enable --now sshd ; add your pubkey to ~/.ssh/authorized_keys
+install/vm/create-golden.sh         # virt-install Spice + vdagent/qemu-ga channels (VM_CPUS=10 VM_RAM_MB=12288 by default); click through Omarchy once in virt-manager (~10 min)
+#   inside the VM: sudo systemctl enable --now sshd qemu-guest-agent spice-vdagentd
+#                  sudo pacman -S --needed spice-vdagent qemu-guest-agent ; add your pubkey to ~/.ssh/authorized_keys
+#   Clipboard is bidirectional only via virt-manager's Spice console (not VNC). Host `ssh tester@…` also shares the host clipboard.
 #   (pubkeys are public: type/paste them in the guest or `ssh-copy-id`; they never go through R2 or the secrets bundle.
 #    The guest login password lives only in ~/.tokens/.vm_golden_password (owner-only); the VM never changes it.)
 virsh -c qemu:///system snapshot-create-as omarchy-golden fresh --live      # snapshot while RUNNING (no LUKS prompt on revert)
+
 GOLDEN=omarchy-golden VM_USER=tester install/vm/test-golden.sh              # revert -> ssh -> main.sh + test.sh
 ```
 
