@@ -8,11 +8,19 @@
 #   boot-otp-setup            generate, confirm, then `wrangler secret put TOTP_SECRET`
 #   boot-otp-setup --dry-run  everything except the wrangler call (prints what it would do)
 #   boot-otp-setup --no-put   generate and confirm only; print the seed, do not store it
+#   boot-otp-setup --codes-only  skip the seed (TOTP_SECRET untouched): only make 10 new backup phrases
+#
+# After the seed is stored it also makes 10 single-use backup phrases (6 words each, from
+# ../share/boot-otp/words.txt, CSPRNG), shows them ONCE (save them in Bitwarden/1Password), and after you
+# type `saved` uploads only their salted SHA-256 hashes: PUT $BOOT_URL/otp-backup-codes with the bearer from
+# ~/.tokens/.boot (https + pinned host only). Phrases are never written to disk/log/argv. A phrase can be
+# typed instead of the 6-digit code at the bootstrap prompt, once. Uploading replaces all earlier phrases.
 #
 # The seed is never written to disk, to a log or into the secrets bundle: it lives in shell
 # variables and a pipe. Run this yourself in a terminal, not through an assistant.
 # Env: BOOT_REPO (default ~/Works/LevantarLabs/boot).
-# Test hooks (non-interactive): BOOT_OTP_SEED (use this seed), BOOT_OTP_CODE (code to confirm).
+# Env: BOOT_URL (default https://boot.levantarlabs.com), BOOT_ALLOW_BEARER_HOST, BOOT_OTP_WORDS (wordlist override).
+# Test hooks (non-interactive): BOOT_OTP_SEED (use this seed), BOOT_OTP_CODE (code to confirm), BOOT_OTP_SAVED=1.
 
 set -eu
 umask 077
@@ -21,12 +29,13 @@ BOOT_REPO=${BOOT_REPO:-$HOME/Works/LevantarLabs/boot}
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 log() { printf '%s\n' "$*"; }
 
-mode=put
+mode=put; codes_only=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) mode=dry; shift ;;
     --no-put) mode=noput; shift ;;
-    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --codes-only) codes_only=1; shift ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
 done
@@ -48,6 +57,7 @@ for s in (step - 1, step, step + 1):
 '
 }
 
+setup_seed() {
 if [ -n "${BOOT_OTP_SEED:-}" ]; then
   SEED=$BOOT_OTP_SEED
 else
@@ -91,13 +101,106 @@ case "$mode" in
   dry)
     if command -v wrangler >/dev/null 2>&1; then w=wrangler; else w="npx wrangler"; fi
     log "dry-run: would run: cd $BOOT_REPO && printf '%s' \"\$SEED\" | $w secret put TOTP_SECRET"
-    exit 0 ;;
+    return 0 ;;
 esac
 
-cd "$BOOT_REPO"
-if command -v wrangler >/dev/null 2>&1; then
-  printf '%s' "$SEED" | wrangler secret put TOTP_SECRET || die "wrangler secret put failed"
-else
-  printf '%s' "$SEED" | npx wrangler secret put TOTP_SECRET || die "wrangler secret put failed"
-fi
-log "stored TOTP_SECRET. Deploy the worker if it is not live yet."
+  [ "$mode" != dry ] || return 0
+  cd "$BOOT_REPO" || die "cannot cd $BOOT_REPO"
+  if command -v wrangler >/dev/null 2>&1; then
+    printf '%s' "$SEED" | wrangler secret put TOTP_SECRET || die "wrangler secret put failed"
+  else
+    printf '%s' "$SEED" | npx wrangler secret put TOTP_SECRET || die "wrangler secret put failed"
+  fi
+  log "stored TOTP_SECRET. Deploy the worker if it is not live yet."
+}
+
+# ---- single-use backup phrases ----------------------------------------------------------------
+BOOT_URL=${BOOT_URL:-https://boot.levantarlabs.com}
+
+# Same rule as bootstrap.sh: the bearer only ever goes to https://<pinned boot host>.
+bearer_url_ok() { # $1 url
+  case "$1" in *[[:space:]\\]*|*[[:cntrl:]]*) return 1 ;; esac
+  case "$1" in https://*) ;; *) return 1 ;; esac
+  _r=${1#https://}; _a=${_r%%[/?#]*}
+  case "$_a" in *@*|*\[*|'') return 1 ;; esac
+  case "$_a" in
+    *:*) _h=${_a%%:*}; _p=${_a#*:}
+         case "$_p" in ''|443) ;; *) return 1 ;; esac ;;
+    *) _h=$_a ;;
+  esac
+  _h=$(printf '%s' "$_h" | tr 'A-Z' 'a-z')
+  _allow=boot.levantarlabs.com
+  [ "$_h" = "$_allow" ] && return 0
+  [ -n "${BOOT_ALLOW_BEARER_HOST:-}" ] && [ "$_h" = "$(printf '%s' "$BOOT_ALLOW_BEARER_HOST" | tr 'A-Z' 'a-z')" ] && return 0
+  return 1
+}
+
+# Prints 10 phrases (one per line), then one JSON line {"codes":[{"salt","hash"},..]}.
+# hash = sha256_hex(saltHex ":" phrase), salt = 16 random bytes as hex. CSPRNG: secrets.choice.
+gen_codes() { # $1 wordlist
+  "$PY" -I -c '
+import sys, json, secrets, hashlib
+words = [w for w in open(sys.argv[1]).read().split() if 2 <= len(w) <= 12 and w.isalpha() and w.islower() and w.isascii()]
+if len(words) < 1000:
+    sys.exit("wordlist too small")
+out, codes = [], []
+for _ in range(10):
+    p = "-".join(secrets.choice(words) for _ in range(6))
+    salt = secrets.token_hex(16)
+    out.append(p)
+    codes.append({"salt": salt, "hash": hashlib.sha256((salt + ":" + p).encode()).hexdigest()})
+print("\n".join(out))
+print(json.dumps({"codes": codes}, separators=(",", ":")))
+' "$1"
+}
+
+setup_codes() {
+  _wl=${BOOT_OTP_WORDS:-}
+  if [ -z "$_wl" ]; then
+    for _d in "$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")" "$(dirname "$0")"; do
+      [ -r "$_d/../share/boot-otp/words.txt" ] && { _wl="$_d/../share/boot-otp/words.txt"; break; }
+    done
+  fi
+  [ -r "$_wl" ] || die "wordlist not found (bin/.local/share/boot-otp/words.txt)"
+  if [ "$mode" = put ] || [ "$mode" = dry ]; then :; else return 0; fi
+  if [ "$mode" = put ]; then
+    command -v curl >/dev/null 2>&1 || die "curl missing"
+    _tok="$HOME/.tokens/.boot"
+    [ -s "$_tok" ] && [ -r "$_tok" ] || die "no bearer in ~/.tokens/.boot: run this on a trusted machine"
+    bearer_url_ok "$BOOT_URL" || die "refusing to send the bearer to $BOOT_URL (only https://boot.levantarlabs.com)"
+  fi
+  _gen=$(gen_codes "$_wl") || die "could not generate backup phrases"
+  _json=$(printf '%s\n' "$_gen" | sed -n 11p)
+  log ""
+  log "Backup phrases (single use each; shown ONCE; save them in Bitwarden/1Password NOW):"
+  printf '%s\n' "$_gen" | sed -n 1,10p | awk '{ printf "  %2d. %s\n", NR, $0 }'
+  _gen=
+  if [ -n "${BOOT_OTP_SAVED:-}" ]; then
+    :
+  else
+    _n=0
+    while :; do
+      ( : </dev/tty ) 2>/dev/null || die "no terminal to confirm; nothing uploaded"
+      printf 'Type "saved" once they are in your password manager: ' >/dev/tty
+      IFS= read -r _a </dev/tty || die "no answer; nothing uploaded"
+      [ "$_a" = saved ] && break
+      _n=$((_n + 1)); [ "$_n" -lt 3 ] || die "not confirmed; nothing uploaded"
+    done
+  fi
+  if [ "$mode" = dry ]; then
+    log "dry-run: would run: PUT $BOOT_URL/otp-backup-codes with the bearer from ~/.tokens/.boot (10 salted hashes)"
+    return 0
+  fi
+  _esc=$(printf '%s' "$_json" | sed 's/\\/\\\\/g; s/"/\\"/g')
+  _res=$({ printf 'header = "Authorization: Bearer %s"\n' "$(tr -d '\n' <"$_tok")"
+           printf 'header = "Content-Type: application/json"\n'
+           printf 'data-binary = "%s"\n' "$_esc"; } \
+    | curl -sS --proto '=https' --proto-redir '=https' -K - -X PUT -w '\n%{http_code}' "$BOOT_URL/otp-backup-codes") || die "could not reach $BOOT_URL"
+  _hc=$(printf '%s\n' "$_res" | tail -n 1)
+  [ "$_hc" = 200 ] || die "upload failed: HTTP $_hc (old phrases, if any, are unchanged)"
+  printf '%s\n' "$_res" | grep -q '"ok" *: *true' || die "unexpected server reply; check the worker"
+  log "uploaded 10 backup phrase hashes (all earlier phrases are now void)."
+}
+
+[ "$codes_only" -eq 1 ] || setup_seed
+setup_codes

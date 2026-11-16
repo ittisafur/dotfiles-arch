@@ -1,0 +1,1 @@
+words.txt: EFF Short Wordlist #1 (https://www.eff.org/dice), (c) Electronic Frontier Foundation, licensed CC BY 3.0 US; hyphenated entries removed, dice numbers stripped.
