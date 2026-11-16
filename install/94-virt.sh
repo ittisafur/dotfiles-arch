@@ -55,6 +55,20 @@ install_virt() {
     warn "libvirt network 'default' not defined yet (libvirtd may still be starting); re-run SKIP-free virt module"
   fi
 
+  # ufw (Omarchy default: INPUT/FORWARD policy DROP) silently blocks guest DHCP/DNS and NAT forwarding on
+  # libvirt's bridge, so VMs boot with no network. Open only what guests need.
+  if command -v ufw >/dev/null 2>&1 && systemctl is-active --quiet ufw 2>/dev/null; then
+    if grep -q 'virbr0' /etc/ufw/user.rules 2>/dev/null; then
+      log "ufw: virbr0 rules present"
+    else
+      log "ufw: allowing libvirt guests (DHCP/DNS to host, NAT forwarding) on virbr0"
+      sudo ufw allow in on virbr0 to any port 67 proto udp >/dev/null || warn "ufw: dhcp rule failed"
+      sudo ufw allow in on virbr0 to any port 53 >/dev/null || warn "ufw: dns rule failed"
+      sudo ufw route allow in on virbr0 >/dev/null || warn "ufw: route in rule failed"
+      sudo ufw route allow out on virbr0 >/dev/null || warn "ufw: route out rule failed"
+    fi
+  fi
+
   # btrfs: disable copy-on-write for VM images (big qcow2 files fragment badly otherwise).
   _imgdir=/var/lib/libvirt/images
   if [ -d "$_imgdir" ] && [ "$(findmnt -no FSTYPE -T "$_imgdir" 2>/dev/null)" = "btrfs" ]; then
