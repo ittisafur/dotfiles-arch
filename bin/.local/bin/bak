@@ -99,6 +99,13 @@ ago()   { local s=$(( $(now) - $1 )); if [ "$s" -ge 7200 ]; then printf '%sh' $(
 # ---------- environment ----------
 
 # State holds private data (claude-mem copies, the local repo): refuse any location inside a git work tree.
+# Read-only git for inspecting repos we do not control (third-party clones under ~/Works):
+# a repo's own config can run commands (core.fsmonitor, hooks, ssh), so neutralise those.
+git_ro() {
+  git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null \
+    -c core.untrackedCache=false -c core.sshCommand=/bin/false -c protocol.ext.allow=never "$@"
+}
+
 git_tree_of() { # path -> prints the work-tree root when path is inside one (also inside a .git dir)
   local p=$1 top
   command -v git >/dev/null 2>&1 || return 1
@@ -551,9 +558,9 @@ cmd_status() {
   local r gitdir seen=0 rem dirty unp2 p
   while IFS= read -r -d '' gitdir; do
     r=${gitdir%/.git}
-    rem=$(git -C "$r" remote get-url origin 2>/dev/null || true)
-    dirty=$(git -C "$r" status --porcelain 2>/dev/null | wc -l)
-    unp2=$(git -C "$r" log --oneline --branches --not --remotes 2>/dev/null | wc -l)
+    rem=$(git_ro -C "$r" remote get-url origin 2>/dev/null || true)
+    dirty=$(git_ro -C "$r" status --porcelain 2>/dev/null | wc -l)
+    unp2=$(git_ro -C "$r" log --oneline --branches --not --remotes 2>/dev/null | wc -l)
     if [ -z "$rem" ] || [ "$dirty" -gt 0 ] || [ "$unp2" -gt 0 ]; then
       seen=1; printf '  %-60s %s dirty, %s unpushed%s\n' "${r/#$HOME/~}" "$dirty" "$unp2" "$([ -z "$rem" ] && echo ', NO REMOTE')"
     fi
