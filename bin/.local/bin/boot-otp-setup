@@ -105,7 +105,7 @@ case "$mode" in
 esac
 
   [ "$mode" != dry ] || return 0
-  cd "$BOOT_REPO" || die "cannot cd $BOOT_REPO"
+  if [ -d "$BOOT_REPO/apps/boot-worker" ]; then cd "$BOOT_REPO/apps/boot-worker" || die "cannot cd $BOOT_REPO/apps/boot-worker"; else cd "$BOOT_REPO" || die "cannot cd $BOOT_REPO"; fi
   if command -v wrangler >/dev/null 2>&1; then
     printf '%s' "$SEED" | wrangler secret put TOTP_SECRET || die "wrangler secret put failed"
   else
