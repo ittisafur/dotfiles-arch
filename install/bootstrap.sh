@@ -105,6 +105,11 @@ if skip gh; then log "skip: gh"; else
   fi
 fi
 
+# Secrets were restored under umask 077. The checkout and the installer must run with a normal umask,
+# otherwise bind-mounted dirs (devtools/mysql/init) are unreadable to the container's mysql user and
+# the MySQL container crash-loops ("ls: cannot open directory '/docker-entrypoint-initdb.d/'").
+umask 022
+
 if skip clone; then log "skip: clone"; else
   if [ -d "$DOTFILES_DIR/.git" ]; then
     log "dotfiles present: $DOTFILES_DIR (pull --ff-only)"
@@ -118,6 +123,10 @@ fi
 # ---- 4. install + test -------------------------------------------------------
 if skip run; then log "skip: run"; else
   cd "$DOTFILES_DIR"
+  # Stage 0 only runs on a new machine: restore the learnings/works backups from R2 (existing files are kept).
+  # Opt out with BACKUP_ADOPT=0.
+  BACKUP_ADOPT=${BACKUP_ADOPT:-1}
+  export BACKUP_ADOPT
   FORCE=1 ./install/main.sh || warn "main.sh reported failures (see its summary/log)"
   ./install/test.sh || warn "test.sh reported failures"
 fi
