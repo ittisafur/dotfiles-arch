@@ -59,6 +59,30 @@ fi
 check_link "$HOME/.config/omarchy/shell.json"
 check_link "$HOME/.config/bash/rc"
 check_link "$HOME/.local/bin/token-set"
+if [ -x "$HOME/.local/bin/wslp" ]; then
+  ok "cmd wslp (executable)"
+elif command -v wslp >/dev/null 2>&1; then
+  ok "cmd wslp"
+else
+  bad "cmd missing or not executable: wslp ($HOME/.local/bin/wslp)"
+fi
+if grep -Fq 'SUPER + ALT + V' "$HOME/.config/hypr/bindings.lua" 2>/dev/null \
+  && grep -Fq 'wslp' "$HOME/.config/hypr/bindings.lua" 2>/dev/null; then
+  ok "bindings include wslp (SUPER+ALT+V)"
+else
+  bad "bindings.lua missing wslp / SUPER+ALT+V"
+fi
+_rc="$HOME/.config/nvim/lua/config/remote_clipboard.lua"
+if [ -f "$_rc" ] && grep -Fq 'Never query' "$_rc" 2>/dev/null; then
+  ok "remote_clipboard.lua (Never query OSC 52 read)"
+else
+  bad "remote_clipboard.lua missing or wrong paste policy"
+fi
+if [ -f "$_rc" ] && grep -Fq 'return osc52.paste' "$_rc" 2>/dev/null; then
+  bad "remote_clipboard.lua uses osc52.paste (disallowed)"
+else
+  ok "remote_clipboard.lua no osc52.paste return"
+fi
 
 check_file "$HOME/.tokens/.github"
 check_file "$HOME/.config/bash/exports.sh"
@@ -461,6 +485,36 @@ if [ -f "$HOME/.my.cnf" ] && grep -q 'host=127.0.0.1' "$HOME/.my.cnf"; then
 else
   bad "~/.my.cnf missing TCP host (bare mysql would hit local socket)"
 fi
+# Postgres MySQL-style client defaults (TCP via PGHOST + ~/.pgpass)
+if [ -f "$HOME/.pgpass" ]; then
+  _pgpass_mode=$(stat -c '%a' "$HOME/.pgpass" 2>/dev/null || stat -f '%OLp' "$HOME/.pgpass" 2>/dev/null || echo '')
+  case "$_pgpass_mode" in
+    600|0600) ok "~/.pgpass mode 600" ;;
+    *) bad "~/.pgpass mode is ${_pgpass_mode:-unknown} (want 600)" ;;
+  esac
+else
+  bad "~/.pgpass missing"
+fi
+if [ -f "$HOME/.config/environment.d/postgres-docker.conf" ] &&
+  grep -q '^PGHOST=127.0.0.1' "$HOME/.config/environment.d/postgres-docker.conf"; then
+  ok "environment.d postgres-docker.conf PGHOST=127.0.0.1"
+else
+  bad "missing environment.d/postgres-docker.conf with PGHOST=127.0.0.1"
+fi
+if [ -f "$DOTFILES_ROOT/bash/.config/bash/db-clients.sh" ]; then
+  ok "db-clients.sh present"
+else
+  bad "db-clients.sh missing"
+fi
+if command -v psql >/dev/null 2>&1; then
+  if env -u PGPASSWORD PGHOST=127.0.0.1 PGPORT=5432 \
+    psql -U "${POSTGRES_USER:-undefined}" -d "${POSTGRES_DB:-postgres}" \
+    -c 'SELECT 1' >/dev/null 2>&1; then
+    ok "psql -U via PGHOST + .pgpass (no -h / no PGPASSWORD)"
+  else
+    bad "psql -U failed with PGHOST + .pgpass"
+  fi
+fi
 if [ -x "$DOTFILES_ROOT/devtools/db-smoke.sh" ]; then
   if "$DOTFILES_ROOT/devtools/db-smoke.sh" >/tmp/db-smoke.out 2>&1; then
     ok "db-smoke (MySQL + Postgres TCP CRUD)"
@@ -475,6 +529,22 @@ if [ -x "$HOME/.local/bin/gcp/gcloud-hrh.sh" ]; then
   ok "gcp-scripts stowed (gcloud-hrh.sh)"
 else
   bad "missing ~/.local/bin/gcp/gcloud-hrh.sh (stow gcp-scripts)"
+fi
+if grep -Fq 'CLOUDSDK_CORE_CHECK_GCE_METADATA=false' "$HOME/.config/bash/rc" 2>/dev/null; then
+  ok "bash rc disables gcloud GCE metadata probe"
+else
+  bad "bash rc missing CLOUDSDK_CORE_CHECK_GCE_METADATA=false"
+fi
+if grep -Fq 'CLOUDSDK_CORE_CHECK_GCE_METADATA=false' "$HOME/.local/bin/gcp/gcloud-hrh.sh" 2>/dev/null \
+  && ! grep -Fq 'print-access-token >/dev/null 2>&1' "$HOME/.local/bin/gcp/gcloud-hrh.sh" 2>/dev/null; then
+  ok "gcloud-hrh.sh: metadata env + visible auth stderr"
+else
+  bad "gcloud-hrh.sh missing metadata env or still hides auth stderr (2>&1)"
+fi
+if grep -Fq 'check_gce_metadata false' "$DOTFILES_ROOT/install/67-gcloud.sh" 2>/dev/null; then
+  ok "install/67-gcloud.sh sets check_gce_metadata false"
+else
+  bad "install/67-gcloud.sh missing check_gce_metadata false"
 fi
 if [ -x "$HOME/.local/share/nvim/molten-venv/bin/jupyter" ] || [ -x "$HOME/.local/bin/jupyter" ]; then
   ok "jupyter (molten-venv / ~/.local/bin)"
@@ -510,6 +580,31 @@ if grep -Fq 'Bitwarden' "$HOME/.config/hypr/bindings.lua" 2>/dev/null; then
   ok "bindings include Bitwarden"
 else
   bad "bindings missing Bitwarden"
+fi
+
+# --- one-click / backup / VM rig (presence + syntax; behaviour is covered by install/vm) ---
+for _f in bin/.local/bin/secrets-export bin/.local/bin/secrets-import bin/.local/bin/bak \
+  install/bootstrap.sh install/92-repos.sh install/93-backup.sh install/94-virt.sh \
+  install/vm/run.sh install/vm/test-run.sh; do
+  if [ -f "$DOTFILES_ROOT/$_f" ]; then
+    if sh -n "$DOTFILES_ROOT/$_f" 2>/dev/null; then ok "script $_f (syntax)"; else bad "syntax error: $_f"; fi
+  else
+    bad "missing: $_f"
+  fi
+done
+if [ -f "$DOTFILES_ROOT/restic/.config/backup/excludes.txt" ] && \
+  grep -Fq 'node_modules' "$DOTFILES_ROOT/restic/.config/backup/excludes.txt"; then
+  ok "backup excludes include node_modules"
+else
+  bad "restic excludes missing or incomplete"
+fi
+if command -v systemd-analyze >/dev/null 2>&1; then
+  if systemd-analyze --user verify "$DOTFILES_ROOT"/systemd/.config/systemd/user/bak-*.service \
+    "$DOTFILES_ROOT"/systemd/.config/systemd/user/bak-*.timer >/dev/null 2>&1; then
+    ok "bak systemd units verify"
+  else
+    warn "bak systemd units did not verify (check systemd-analyze --user verify)"
+  fi
 fi
 
 if [ "$fail" -ne 0 ]; then

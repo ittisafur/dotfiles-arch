@@ -14,6 +14,19 @@
 
 set -eu
 
+# Tee everything to a log file; preserve the real exit code.
+if [ -z "${BOOTSTRAP_LOGGING:-}" ]; then
+  LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles"
+  mkdir -p "$LOG_DIR"
+  BOOTSTRAP_LOG="$LOG_DIR/bootstrap-$(date +%Y%m%d-%H%M%S).log"
+  _rcf=$(mktemp)
+  # `&& ... || ...` keeps set -e from killing the group before the code is recorded.
+  { BOOTSTRAP_LOGGING=1 BOOTSTRAP_LOG="$BOOTSTRAP_LOG" sh "$0" "$@" && echo 0 >"$_rcf" || echo $? >"$_rcf"; } 2>&1 | tee "$BOOTSTRAP_LOG"
+  _rc=$(cat "$_rcf"); rm -f "$_rcf"
+  printf 'log: %s\n' "$BOOTSTRAP_LOG"
+  exit "$_rc"
+fi
+
 INSTALL_DIR=$(CDPATH= cd -P -- "$(dirname "$0")" && pwd)
 DOTFILES_ROOT=$(CDPATH= cd -P -- "$INSTALL_DIR/.." && pwd)
 export DOTFILES_ROOT INSTALL_DIR
@@ -43,33 +56,63 @@ export DOTFILES_ROOT INSTALL_DIR
 . "$INSTALL_DIR/89-agent-skills.sh"
 . "$INSTALL_DIR/90-postgres.sh"
 . "$INSTALL_DIR/91-mysql.sh"
+. "$INSTALL_DIR/92-repos.sh"
+. "$INSTALL_DIR/93-backup.sh"
+. "$INSTALL_DIR/94-virt.sh"
 
 log "DOTFILES_ROOT=$DOTFILES_ROOT"
 log "SKIP=${SKIP:-<none>}"
 
-if ! should_skip deps; then log "==> deps"; install_deps; else log "skip: deps"; fi
-if ! should_skip dirs; then log "==> dirs"; install_dirs; else log "skip: dirs"; fi
-if ! should_skip dotfiles; then log "==> dotfiles"; install_dotfiles; else log "skip: dotfiles"; fi
-if ! should_skip hypr; then log "==> hypr"; install_hypr; else log "skip: hypr"; fi
-if ! should_skip bar; then log "==> bar"; install_bar; else log "skip: bar"; fi
-if ! should_skip tokens; then log "==> tokens"; install_tokens; else log "skip: tokens"; fi
-if ! should_skip apps; then log "==> apps"; install_apps; else log "skip: apps"; fi
-if ! should_skip trackers; then log "==> trackers"; install_trackers; else log "skip: trackers"; fi
-if ! should_skip tailscale; then log "==> tailscale"; install_tailscale; else log "skip: tailscale"; fi
-if ! should_skip remote-wsl; then log "==> remote-wsl"; install_remote_wsl; else log "skip: remote-wsl"; fi
-if ! should_skip passwords; then log "==> passwords"; install_passwords; else log "skip: passwords"; fi
-if ! should_skip devtools; then log "==> devtools"; install_devtools; else log "skip: devtools"; fi
-if ! should_skip jupyter; then log "==> jupyter"; install_jupyter; else log "skip: jupyter"; fi
-if ! should_skip gcloud; then log "==> gcloud"; install_gcloud; else log "skip: gcloud"; fi
-if ! should_skip bash; then log "==> bash"; install_bash; else log "skip: bash"; fi
-if ! should_skip bengali; then log "==> bengali"; install_bengali; else log "skip: bengali"; fi
-if ! should_skip claude-mem; then log "==> claude-mem"; install_claude_mem; else log "skip: claude-mem"; fi
-if ! should_skip hermes; then log "==> hermes"; install_hermes; else log "skip: hermes"; fi
-if ! should_skip claude-plugins; then log "==> claude-plugins"; install_claude_plugins; else log "skip: claude-plugins"; fi
-if ! should_skip claude-skills; then log "==> claude-skills"; install_claude_skills; else log "skip: claude-skills"; fi
-if ! should_skip agent-skills; then log "==> agent-skills"; install_agent_skills; else log "skip: agent-skills"; fi
-if ! should_skip postgres; then log "==> postgres"; install_postgres; else log "skip: postgres"; fi
-if ! should_skip mysql; then log "==> mysql"; install_mysql; else log "skip: mysql"; fi
+# Make freshly installed user tools visible to every later module.
+PATH="$HOME/.local/bin:$PATH"
+export PATH
 
+# Ordered module list. Critical modules abort the run when they fail.
+MODULES="deps dirs dotfiles hypr bar tokens apps trackers tailscale remote-wsl passwords devtools jupyter gcloud bash bengali claude-mem hermes claude-plugins claude-skills agent-skills postgres mysql repos backup virt"
+CRITICAL="deps dirs dotfiles"
+
+trap sudo_session_end EXIT
+trap "sudo_session_end; exit 130" INT TERM
+sudo_session_begin
+
+OK_LIST=""; FAIL_LIST=""; SKIP_LIST=""
+for _m in $MODULES; do
+  if should_skip "$_m"; then
+    log "skip: $_m"
+    SKIP_LIST="$SKIP_LIST $_m"
+    continue
+  fi
+  log "==> $_m"
+  _fn="install_$(printf '%s' "$_m" | tr '-' '_')"
+  # Each module runs in its own subshell: a die/exit fails that module only.
+  set +e
+  ( set -e; "$_fn" )
+  _rc=$?
+  set -e
+  if [ "$_rc" -eq 0 ]; then
+    OK_LIST="$OK_LIST $_m"
+  else
+    FAIL_LIST="$FAIL_LIST $_m"
+    warn "module failed: $_m (exit $_rc)"
+    for _c in $CRITICAL; do
+      if [ "$_c" = "$_m" ]; then
+        warn "critical module failed — aborting"
+        break 2
+      fi
+    done
+  fi
+done
+
+log ""
+log "==== bootstrap summary ===="
+log "ok:     ${OK_LIST:-<none>}"
+log "skip:   ${SKIP_LIST:-<none>}"
+log "failed: ${FAIL_LIST:-<none>}"
+[ -n "${BOOTSTRAP_LOG:-}" ] && log "log:    $BOOTSTRAP_LOG"
+
+if [ -n "$FAIL_LIST" ]; then
+  log "re-run only the failed ones with: SKIP=\"<everything else>\" ./install/main.sh"
+  exit 1
+fi
 log "bootstrap complete"
 log "next: ./install/test.sh ; SUPER+SHIFT+H Hermes ; SUPER+SHIFT+I Bangla"

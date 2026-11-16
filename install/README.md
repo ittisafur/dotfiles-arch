@@ -34,6 +34,33 @@ FORCE=1 SKIP="apps" ./install/main.sh
 FORCE_DB_RESET=1 …   # wipe Postgres/MySQL volumes (destructive)
 ```
 
+## One-click on a new machine
+
+```sh
+curl -fsSL https://boot.levantarlabs.com | sh
+```
+
+Asks for the sudo password and the secrets-bundle passphrase, restores `~/.tokens`, `~/.env` and the SSH key,
+clones this private repo with the GitHub token from the bundle, then runs `FORCE=1 ./install/main.sh` and `./install/test.sh`.
+Publish from a trusted machine with `secrets-export` (age-encrypted, passphrase only protects it, use 6+ random words).
+Worker source: `~/Works/LevantarLabs/boot`.
+
+With `FORCE=1` (or `SUDO_NOPASSWD=1`) `main.sh` installs a **temporary** passwordless-sudo rule for the run and removes it on exit
+(a watchdog removes it even if the run is killed). `SUDO_NOPASSWD=0` opts out. Each module runs isolated; the run ends with an
+ok/skip/failed summary, exits non-zero if anything failed, and logs to `~/.local/state/dotfiles/bootstrap-<ts>.log`.
+
+## Backups (`bak`, restic)
+
+`bak run learnings|works` snapshots `.notes` dirs, claude-mem, Claude memory/plans (hourly) and `~/Works` + `~/Projects` + `~/Documents`
+without dependency dirs (daily). Local-first, then `bak push` copies to R2 in the background; see `bak --help`, modules `repos`/`backup`.
+Nothing runs until `~/.tokens` has `restic_password`, `restic_repository`, `r2_access_key_id`, `r2_secret_access_key`.
+
+## Test rig (`install/vm/`)
+
+`install/vm/run.sh` (Docker, ~6 min) and `install/vm/test-run.sh` (qemu/KVM VM with systemd, no sudo) run the installer against the
+working tree with dummy tokens. See `install/vm/README.md` for limits (no Hyprland/AUR/real `omarchy` CLI) and the real-ISO golden-image path.
+Module `virt` sets up libvirt/qemu on the host.
+
 ## Modules
 
 | SKIP name | What it does |
@@ -97,6 +124,8 @@ Shared venv: `~/.local/share/nvim/molten-venv`. Open `.ipynb` → `,jj` → `,jr
 | `gcloud-hrh-support` | `gcloud-hrh-support` | `support@1234homereadinghelper.org` | `letters-app-445622` |
 
 One-time auth: `gcloud auth login <email>` for each of the three accounts (support covers rnd + hrh-support).
+
+**Laptop hang fix:** bootstrap sets `core/check_gce_metadata=false` and bash rc exports `CLOUDSDK_CORE_CHECK_GCE_METADATA=false` so gcloud does not stall ~2 minutes on `metadata.google.internal` DNS. `gcloud-hrh` keeps auth stderr visible and runs `gcloud auth login` when the token probe fails. See `.notes/knowledge-base/gcloud-gce-metadata-hang.md`.
 
 ## Local DB (CLI + Beekeeper)
 
