@@ -16,9 +16,18 @@ tdl() {
 
   editor_pane="$TMUX_PANE"
   tmux rename-window -t "$editor_pane" "$(basename "$current_dir")"
-  # Detached / headless sessions: force a concrete size so -p splits work.
-  tmux set-option -w -t "$editor_pane" window-size manual 2>/dev/null || true
-  tmux resize-window -t "$editor_pane" -x 160 -y 48 2>/dev/null || true
+  # Only force a size when the window is tiny (detached/headless SSH). On a
+  # normal Omarchy client, window-size manual + 160x48 leaves a dead gutter and
+  # makes cursor-agent Ink UI snag/overlap — follow the attached client instead.
+  local _ww _wh
+  _ww=$(tmux display-message -p -t "$editor_pane" '#{window_width}' 2>/dev/null || echo 0)
+  _wh=$(tmux display-message -p -t "$editor_pane" '#{window_height}' 2>/dev/null || echo 0)
+  if [ "${_ww:-0}" -lt 80 ] || [ "${_wh:-0}" -lt 24 ]; then
+    tmux set-option -w -t "$editor_pane" window-size manual 2>/dev/null || true
+    tmux resize-window -t "$editor_pane" -x 160 -y 48 2>/dev/null || true
+  else
+    tmux set-option -wu -t "$editor_pane" window-size 2>/dev/null || true
+  fi
   if ! tmux split-window -v -p 15 -t "$editor_pane" -c "$current_dir" 2>/dev/null; then
     tmux split-window -v -l 8 -t "$editor_pane" -c "$current_dir"
   fi

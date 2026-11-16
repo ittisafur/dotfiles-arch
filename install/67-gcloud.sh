@@ -21,6 +21,8 @@ _gcloud_ensure_config() {
   gcloud config configurations activate "$_name" >/dev/null 2>&1 || true
   gcloud config set account "$_account" >/dev/null 2>&1 || true
   gcloud config set project "$_project" >/dev/null 2>&1 || true
+  # Skip GCE metadata probe (hangs ~2 min when metadata.google.internal DNS fails)
+  gcloud config set core/check_gce_metadata false >/dev/null 2>&1 || true
   if [ -n "$_region" ]; then
     gcloud config set compute/region "$_region" >/dev/null 2>&1 || true
   fi

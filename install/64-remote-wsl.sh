@@ -81,5 +81,7 @@ install_remote_wsl() {
     log "WSL authorized_keys (run on WSL):"
     log "  REMOTE_SSH_PUBKEY='$(cat "$HOME/.ssh/id_ed25519.pub")' ./install/wsl/bootstrap.sh"
     log "verify from Omarchy: ssh wsl 'whoami; nvidia-smi -L'"
+    log "next (after WSL bootstrap): ./install/wsl/push-dotfiles.sh"
+    log "clipboard on Omarchy: wslp  or  SUPER+ALT+V"
   fi
 }

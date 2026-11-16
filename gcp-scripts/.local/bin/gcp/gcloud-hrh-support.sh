@@ -3,6 +3,9 @@
 # GCP Configuration Helper Script for HRH Support
 # This script activates the correct gcloud configuration for letters-app APIs
 
+# Not on GCE: skip metadata.google.internal probe (hangs ~2 min on some DNS/hotspots)
+export CLOUDSDK_CORE_CHECK_GCE_METADATA=false
+
 PROJECT_ID="letters-app-445622"
 REGION="us-central1"
 CONFIG_NAME="gcloud-hrh-support"

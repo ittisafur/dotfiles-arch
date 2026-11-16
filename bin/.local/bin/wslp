@@ -1,0 +1,258 @@
+#!/bin/sh
+# Omarchy clipboard → WSL active tmux pane.
+# Smart default: real image → ~/clipboard + type "Image: <path>";
+#              text → tmux paste-buffer (works when foot Ctrl+Shift+V fails in agent TUI).
+# Also: wslp -f FILE | wslp -t | WSLP_ENTER=1 | WSLP_PREFIX=0
+
+set -eu
+
+HOST=${WSLP_HOST:-wsl}
+SSH_OPTS='-o BatchMode=yes'
+# Reject clipboard "images" smaller than this (filters 1×1 placeholder PNGs ~70B).
+MIN_IMAGE_BYTES=${WSLP_MIN_IMAGE_BYTES:-1024}
+
+FILE=
+FORCE_TEXT=0
+TARGET=
+
+notify() {
+  _msg=$1
+  if command -v omarchy-notification-send >/dev/null 2>&1; then
+    omarchy-notification-send -g  "$_msg" >/dev/null 2>&1 || true
+  elif command -v notify-send >/dev/null 2>&1; then
+    notify-send -a wslp "$_msg" >/dev/null 2>&1 || true
+  fi
+  printf '%s\n' "$_msg"
+}
+
+die() {
+  printf 'wslp: %s\n' "$1" >&2
+  exit 1
+}
+
+looks_like_tmux_target() {
+  case "$1" in
+    %*) return 0 ;;
+    *:*.*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+usage() {
+  printf '%s\n' \
+    'usage: wslp [-f FILE] [-t|--tmux-text] [tmux-target]' \
+    '  (no args)  smart: real clipboard image → path; else text → tmux paste' \
+    '  -f FILE    upload file, type Image:/path into active WSL tmux pane' \
+    '  -t         force text paste via tmux set-buffer + paste-buffer' \
+    'env: WSLP_HOST=wsl  WSLP_ENTER=1  WSLP_PREFIX=0  WSLP_MIN_IMAGE_BYTES=1024' >&2
+  exit 1
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -f|--file)
+      [ "$#" -ge 2 ] || usage
+      FILE=$2
+      shift 2
+      ;;
+    -t|--tmux-text|--text) FORCE_TEXT=1; shift ;;
+    -h|--help) usage ;;
+    --) shift; break ;;
+    -*)
+      die "unknown option: $1"
+      ;;
+    *)
+      if [ -z "$TARGET" ] && looks_like_tmux_target "$1"; then
+        TARGET=$1
+        shift
+      else
+        die "unexpected argument: $1"
+      fi
+      ;;
+  esac
+done
+
+if [ "$#" -gt 0 ]; then
+  if [ -z "$TARGET" ] && looks_like_tmux_target "$1"; then
+    TARGET=$1
+    shift
+  fi
+  [ "$#" -eq 0 ] || die "unexpected argument: $1"
+fi
+
+command -v ssh >/dev/null 2>&1 || die 'ssh missing'
+
+resolve_target() {
+  if [ -n "${WSLP_TARGET:-}" ]; then
+    printf '%s\n' "$WSLP_TARGET"
+    return
+  fi
+  if [ -n "$TARGET" ]; then
+    printf '%s\n' "$TARGET"
+    return
+  fi
+  _pane=$(ssh $SSH_OPTS "$HOST" \
+    "tmux list-clients -F '#{client_activity}|#{pane_id}' 2>/dev/null | sort -nr | head -1 | cut -d'|' -f2" \
+    2>/dev/null) || true
+  [ -n "$_pane" ] || die 'no active tmux client on remote (attach tmux on WSL or set WSLP_TARGET)'
+  printf '%s\n' "$_pane"
+}
+
+remote_basename() {
+  _tsbase=$1
+  _ext=$2
+  ssh $SSH_OPTS "$HOST" "sh -c '
+    mkdir -p \"\$HOME/clipboard\"
+    base=\"$_tsbase\"
+    ext=\"$_ext\"
+    n=0
+    while :; do
+      if [ \"\$n\" -eq 0 ]; then name=\"\${base}.\${ext}\"; else name=\"\${base}-\${n}.\${ext}\"; fi
+      path=\"\$HOME/clipboard/\$name\"
+      if [ ! -e \"\$path\" ]; then
+        printf \"%s\" \"\$path\"
+        break
+      fi
+      n=\$((n + 1))
+    done
+  '"
+}
+
+upload_stream() {
+  _remote_path=$1
+  ssh $SSH_OPTS "$HOST" \
+    "mkdir -p \"\$HOME/clipboard\" && cat > \"$_remote_path\" && printf '%s\n' \"$_remote_path\""
+}
+
+send_path_keys() {
+  _path=$1
+  _target=$2
+  if [ "${WSLP_PREFIX:-1}" = 0 ]; then
+    _payload=$_path
+  else
+    _payload="Image: ${_path}"
+  fi
+  # paste-buffer works in agent TUIs where send-keys -l often does not.
+  printf '%s' "$_payload" | ssh $SSH_OPTS "$HOST" \
+    "tmux set-buffer - && tmux paste-buffer -t '$_target'" \
+    || die 'tmux paste path failed'
+  if [ "${WSLP_ENTER:-0}" = 1 ]; then
+    ssh $SSH_OPTS "$HOST" "tmux send-keys -t '$_target' Enter" || die 'tmux Enter failed'
+  fi
+}
+
+paste_text_tmux() {
+  command -v wl-paste >/dev/null 2>&1 || die 'wl-paste missing'
+  _target=$(resolve_target)
+  # Prefer no-newline for chat prompts; fall back if empty.
+  if ! wl-paste --no-newline 2>/dev/null | ssh $SSH_OPTS "$HOST" \
+      "tmux set-buffer - && tmux paste-buffer -t '$_target'"; then
+    wl-paste 2>/dev/null | ssh $SSH_OPTS "$HOST" \
+      "tmux set-buffer - && tmux paste-buffer -t '$_target'" \
+      || die 'tmux text paste failed'
+  fi
+  notify "Pasted text into tmux ($_target)"
+}
+
+# Capture clipboard image to a temp file; print path if big enough. Else return 1.
+capture_clipboard_image() {
+  command -v wl-paste >/dev/null 2>&1 || return 1
+  wl-paste -l 2>/dev/null | grep -q '^image/' || return 1
+
+  _tmp=$(mktemp "${TMPDIR:-/tmp}/wslp-img.XXXXXX")
+  # Prefer PNG, then JPEG, then first image/* type.
+  if wl-paste --type image/png >"$_tmp" 2>/dev/null && [ -s "$_tmp" ]; then
+    _ext=png
+  elif wl-paste --type image/jpeg >"$_tmp" 2>/dev/null && [ -s "$_tmp" ]; then
+    _ext=jpg
+  else
+    _mime=$(wl-paste -l 2>/dev/null | grep '^image/' | head -1 || true)
+    if [ -n "$_mime" ] && wl-paste --type "$_mime" >"$_tmp" 2>/dev/null && [ -s "$_tmp" ]; then
+      case "$_mime" in
+        *jpeg*|*jpg*) _ext=jpg ;;
+        *webp*) _ext=webp ;;
+        *gif*) _ext=gif ;;
+        *) _ext=png ;;
+      esac
+    else
+      rm -f "$_tmp"
+      return 1
+    fi
+  fi
+
+  _bytes=$(wc -c <"$_tmp" | tr -d ' ')
+  if [ "$_bytes" -lt "$MIN_IMAGE_BYTES" ]; then
+    printf 'wslp: clipboard image too small (%s bytes < %s) — not a real screenshot; pasting text instead if any\n' \
+      "$_bytes" "$MIN_IMAGE_BYTES" >&2
+    rm -f "$_tmp"
+    return 1
+  fi
+
+  printf '%s %s\n' "$_tmp" "$_ext"
+}
+
+upload_local_file() {
+  _local=$1
+  _ext=$2
+  [ -r "$_local" ] || die "cannot read: $_local"
+  _bytes=$(wc -c <"$_local" | tr -d ' ')
+  if [ "$_bytes" -lt "$MIN_IMAGE_BYTES" ]; then
+    die "file too small ($_bytes bytes) — refusing likely placeholder image"
+  fi
+  _tsbase=$(date +%Y%m%d-%H%M%S)
+  _remote=$(remote_basename "$_tsbase" "$_ext")
+  _abs=$(cat "$_local" | upload_stream "$_remote") || die 'upload failed'
+  _target=$(resolve_target)
+  send_path_keys "$_abs" "$_target"
+  notify "WSL: $_abs"
+}
+
+# --- explicit file ---
+if [ -n "$FILE" ]; then
+  [ -r "$FILE" ] || die "cannot read: $FILE"
+  _base=$(basename "$FILE")
+  _ext=${_base##*.}
+  case "$_ext" in
+    "$_base") _ext=bin ;;
+  esac
+  # Non-image files skip min-size gate.
+  case "$_ext" in
+    png|jpg|jpeg|webp|gif|PNG|JPG|JPEG|WEBP|GIF)
+      upload_local_file "$FILE" "$_ext"
+      ;;
+    *)
+      _tsbase=$(date +%Y%m%d-%H%M%S)
+      _remote=$(remote_basename "$_tsbase" "$_ext")
+      _abs=$(cat "$FILE" | upload_stream "$_remote") || die 'upload failed'
+      _target=$(resolve_target)
+      send_path_keys "$_abs" "$_target"
+      notify "WSL: $_abs"
+      ;;
+  esac
+  exit 0
+fi
+
+# --- force text ---
+if [ "$FORCE_TEXT" -eq 1 ]; then
+  paste_text_tmux
+  exit 0
+fi
+
+# --- smart default ---
+if _cap=$(capture_clipboard_image); then
+  _tmp=${_cap%% *}
+  _ext=${_cap##* }
+  upload_local_file "$_tmp" "$_ext"
+  rm -f "$_tmp"
+  exit 0
+fi
+
+# Text (including when image was a tiny placeholder)
+if command -v wl-paste >/dev/null 2>&1; then
+  if wl-paste -l 2>/dev/null | grep -Eq 'text/|STRING|UTF8_STRING'; then
+    paste_text_tmux
+    exit 0
+  fi
+fi
+
+die 'clipboard empty (no usable image or text). Copy a screenshot or text, or use: wslp -f FILE'

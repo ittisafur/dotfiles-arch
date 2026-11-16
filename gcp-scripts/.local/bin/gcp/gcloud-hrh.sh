@@ -10,6 +10,9 @@ else
 fi
 set +e
 
+# Not on GCE: skip metadata.google.internal probe (hangs ~2 min on some DNS/hotspots)
+export CLOUDSDK_CORE_CHECK_GCE_METADATA=false
+
 CONFIG_NAME="hrh"
 CLUSTER_NAME="home-reading-helper"
 ZONE="us-central1-a"
@@ -25,14 +28,17 @@ if (( _rc != 0 )); then
   return 1 2>/dev/null || exit 1
 fi
 
-# Stale OAuth shows as "credentialed" but cannot refresh — probe first
-if ! gcloud auth print-access-token >/dev/null 2>&1; then
+# Keep stderr visible so reauth password / browser prompts are not hidden
+if ! gcloud auth print-access-token >/dev/null; then
   echo "❌ gcloud auth for ${ACCOUNT} is expired / needs reauth."
-  echo "   Run this in your terminal (opens browser), then retry gcloud-hrh:"
-  echo "   gcloud auth login ${ACCOUNT}"
-  (( _GCP_SAVE_ERREXIT )) && set -e
-  unset _GCP_SAVE_ERREXIT
-  return 1 2>/dev/null || exit 1
+  echo "   Opening login (password / browser)…"
+  gcloud auth login "${ACCOUNT}"
+  if ! gcloud auth print-access-token >/dev/null; then
+    echo "❌ Still not authenticated after login. Fix auth, then retry gcloud-hrh."
+    (( _GCP_SAVE_ERREXIT )) && set -e
+    unset _GCP_SAVE_ERREXIT
+    return 1 2>/dev/null || exit 1
+  fi
 fi
 
 echo ""

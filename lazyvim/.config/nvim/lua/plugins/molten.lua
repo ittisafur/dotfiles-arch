@@ -13,6 +13,27 @@ vim.env.PATH = venv_path .. ":" .. vim.env.PATH
 
 local jupyter = venv_path .. "/jupyter"
 
+--- True when image.nvim can query terminal pixel/cell size (real TTY, not IDE/dumb).
+local function supports_inline_images()
+  local term = vim.env.TERM or ""
+  if term == "" or term == "dumb" then
+    return false
+  end
+  -- Headless / no UI attached
+  if #vim.api.nvim_list_uis() == 0 then
+    return false
+  end
+  local ok_tty, tty = pcall(vim.uv.new_tty, 1, false)
+  if not ok_tty or not tty then
+    return false
+  end
+  local ok_size, width, height = pcall(vim.uv.tty_get_winsize, tty)
+  pcall(function()
+    tty:close()
+  end)
+  return ok_size and (width or 0) > 0 and (height or 0) > 0
+end
+
 --- Pick the kernelspec whose interpreter is this project's .venv/bin/python.
 --- Falls back to the Molten picker when no project kernel is registered.
 local function smart_init()
@@ -196,6 +217,13 @@ return {
       window_overlap_clear_enabled = true,
     },
     config = function(_, opts)
+      -- Skip setup outside a real TTY (Cursor/IDE embeds, TERM=dumb) — otherwise
+      -- image.nvim warns: "cannot query terminal size (non-terminal environment?)"
+      if not supports_inline_images() then
+        vim.g.molten_image_provider = "none"
+        return
+      end
+
       local ok, image = pcall(require, "image")
       if not ok then
         vim.notify("image.nvim failed to load: " .. tostring(image), vim.log.levels.WARN)
@@ -230,6 +258,7 @@ return {
       vim.g.molten_output_win_style = "minimal"
       vim.g.molten_wrap_output = true
       vim.g.molten_virt_text_output = false
+      -- image.nvim config may flip this to "none" when not a usable TTY
       vim.g.molten_image_provider = "image.nvim"
     end,
     keys = {

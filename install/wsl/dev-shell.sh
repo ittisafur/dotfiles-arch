@@ -319,12 +319,22 @@ main() {
   _ensure_gh_auth
   _ensure_cursor_agent
 
+  if [ "${SKIP_AGENT_SKILLS:-}" = 1 ]; then
+    log "skip: agent-skills (SKIP_AGENT_SKILLS=1)"
+  elif [ -f "$DOTFILES_ROOT/install/wsl/agent-skills.sh" ]; then
+    log "==> agent-skills"
+    sh "$DOTFILES_ROOT/install/wsl/agent-skills.sh" || warn "agent-skills exited non-zero"
+  else
+    warn "missing install/wsl/agent-skills.sh"
+  fi
+
   log "==> dev-shell done"
   log "next: open a new SSH session (bash login), then:"
   log "  t                 # tmux Work session"
   log "  tdl a             # nvim + cursor-agent + terminal"
   log "  ic | ix | icx     # opencode / claude layouts"
   log "first nvim may sync LazyVim plugins (network)."
+  log "skills: /itti-bootstrap via ~/Projects/agent-skills (or ./install/wsl/push-skills.sh)"
 }
 
 main "$@"

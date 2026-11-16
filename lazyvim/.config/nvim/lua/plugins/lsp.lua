@@ -203,9 +203,23 @@ return {
         },
 
         -- ----------------------------------------------------------------
-        -- Python
+        -- Python — prefer project .venv (uv/poetry/pip) when present
         -- ----------------------------------------------------------------
-        pyright = {},
+        pyright = {
+          before_init = function(_, config)
+            local root = config.root_dir or vim.fn.getcwd()
+            local venv = root .. "/.venv"
+            if vim.fn.isdirectory(venv) == 1 then
+              config.settings = vim.tbl_deep_extend("force", config.settings or {}, {
+                python = {
+                  pythonPath = venv .. "/bin/python",
+                  venvPath = root,
+                  venv = ".venv",
+                },
+              })
+            end
+          end,
+        },
 
         -- ----------------------------------------------------------------
         -- Go

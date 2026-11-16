@@ -147,24 +147,86 @@ On WSL, after tokens are present, `dev-shell.sh` (or re-run `bootstrap.sh`):
 
 Plaintext `export CLOUDFLARE_API_TOKEN=…` lines in `~/.zshrc` are **commented**; Cloudflare env comes from `~/.tokens/.cf_itti` via exports.
 
+## Agent skills (itti-bootstrap + OKF)
+
+Personal skills live in `~/Projects/agent-skills` (`itti-bootstrap`, `okf-open-knowledge-format`). On WSL they are linked into:
+
+- `~/.claude/skills`
+- `~/.codex/skills`
+- `~/.cursor/skills`
+- `~/.hermes/skills`
+- `~/.agents/skills`
+
+**On WSL (clone + link):** `dev-shell` runs `install/wsl/agent-skills.sh` (skip with `SKIP_AGENT_SKILLS=1`), which clones/pulls from GitHub then runs `link-skills.sh`.
+
+**From Omarchy (fast local sync):**
+
+```bash
+./install/wsl/push-skills.sh
+# REMOTE_WSL_SSH=wsl ./install/wsl/push-skills.sh
+```
+
+That rsyncs `~/Projects/agent-skills/` (excluding `.git`) and re-runs `link-skills.sh` on WSL.
+
+## Ollama (system service + GPU)
+
+**System** Ollama (`ollama.service`, `OLLAMA_HOST=0.0.0.0:11434`) is separate from `/home/itti/ai` (Fable/LiteLLM).
+
+If inference is CPU-only while `nvidia-smi` shows the RTX 3060, the install tree is often **truncated** (empty `cuda_v12`, missing `llama-server` under `/usr/local/lib/ollama`). From Omarchy:
+
+```bash
+./install/wsl/push-ollama.sh
+# REMOTE_WSL_SSH=wsl ./install/wsl/push-ollama.sh
+# re-run to resume: curl -C - against ollama.com/download/ollama-linux-amd64.tar.zst
+```
+
+The script fetches the full **~1.5 GiB** `.tar.zst`, rsyncs to WSL, and (with `ssh -t` sudo) replaces `/usr/local/lib/ollama`, fixes **`OLLAMA_CONTEXT_LENGTH=65536`** (not `OLLAMA_NUM_CTX`), and restarts the unit.
+
+After repair, smoke-test on WSL:
+
+```bash
+ssh wsl 'ollama pull llama3.2:3b'
+ssh wsl 'journalctl -u ollama -n 30 --no-pager | grep -E total_vram'
+```
+
+Details: `.notes/knowledge-base/wsl-ollama-gpu.md`.
+
 ## Sync + apply from Omarchy
 
 Typical update loop when Omarchy is source of truth:
 
 ```bash
-# dotfiles tree (pick one rsync style)
+# Preferred one-liner (rsync + re-stow wslp/tmux/lazyvim/bash helpers on WSL)
+./install/wsl/push-dotfiles.sh
+# optional: WITH_TOKENS=1 WITH_SKILLS=1 ./install/wsl/push-dotfiles.sh
+# INCLUDE_GIT=1  — sync .git/ too (default excludes .git/ for a light transfer)
+# SKIP_REMOTE_STOW=1  — rsync only
+```
+
+Advanced (manual rsync + bootstrap):
+
+```bash
 rsync -a --delete --exclude .git/ ~/dotfiles/ wsl:dotfiles/
 # or keep .git but skip object store:
 # rsync -a --exclude '.git/objects' --exclude '.git/objects/pack' ~/dotfiles/ wsl:dotfiles/
-# simpler (no delete): 
-rsync -a ~/dotfiles/ wsl:dotfiles/
 
 ./install/wsl/push-tokens.sh
+./install/wsl/push-skills.sh
 
 ssh -t wsl 'cd ~/dotfiles && ./install/wsl/bootstrap.sh'
 ```
 
 Use `SKIP_DEV_SHELL=1` on bootstrap if you only changed SSH/Tailscale and do not want to re-stow.
+
+### Clipboard
+
+| Context | How to paste |
+|---------|----------------|
+| **Into agent CLI / nested tmux** (preferred) | **`SUPER+ALT+V`** or `wslp` — text → tmux paste-buffer; real image → `Image: ~/clipboard/…` |
+| **Plain foot → SSH shell** (may fail in agent TUI) | Ctrl+Shift+V / Shift+Insert |
+| **LazyVim on WSL** | `remote_clipboard.lua` (tmux / wl-paste; **never** OSC 52 read/paste) |
+
+`wslp` is an **Omarchy-only** helper (Wayland clipboard → WSL path). It ships in the **bin** stow package and is pushed to WSL via `push-dotfiles.sh` so the repo stays in sync; re-stow on WSL applies **lazyvim** (including `remote_clipboard.lua`).
 
 **Note:** Over **mobile data** (Bangalink), Tailscale **DERP** relay works but is slower than LAN; expect longer rsync and first-time `nvim` sync.
 
@@ -182,6 +244,13 @@ Defaults in `~/.ssh/config` (marked block): Hosts `wsl` / `win` / `ittisafur`, U
 
 ## Verify
 
+Clipboard + dotfiles sync (Omarchy):
+
+```bash
+command -v wslp && wslp -h 2>&1 | head -1
+grep -E 'SUPER \+ ALT \+ V|wslp' ~/.config/hypr/bindings.lua
+```
+
 Connectivity and GPU (Omarchy):
 
 ```bash
@@ -197,6 +266,7 @@ Dev shell + auth (new bash login after bootstrap):
 ssh wsl 'getent passwd "$(whoami)" | awk -F: "{print \$7}"'   # e.g. /usr/bin/bash
 ssh wsl 'bash -lc "type t; type tdl"'
 ssh wsl 'bash -lc "gh api user -q .login"'                     # after push-tokens + dev-shell
+ssh wsl 'ls -l ~/.claude/skills/itti-bootstrap ~/.hermes/skills/itti-bootstrap'
 ssh wsl 'nvidia-smi -L'
 ssh wsl 'bash -lc "command -v cursor-agent && cursor-agent --version | head -1"'
 ```

@@ -47,6 +47,9 @@ if command -v mise >/dev/null 2>&1; then
   eval "$(mise activate bash)"
 fi
 
+# Not on GCE: skip metadata.google.internal probe (hangs ~2 min on some DNS/hotspots)
+export CLOUDSDK_CORE_CHECK_GCE_METADATA=false
+
 # Secrets: machine-local ~/.env first (KEY=value), then ~/.tokens exports.
 # Never commit ~/.env or exports.sh — see .env.example in the repo.
 if [ -r "$HOME/.env" ]; then
@@ -57,6 +60,10 @@ if [ -r "$HOME/.env" ]; then
 fi
 # shellcheck disable=SC1090
 [ -r "$HOME/.config/bash/exports.sh" ] && . "$HOME/.config/bash/exports.sh"
+
+# Docker Postgres/MySQL client defaults (PGHOST etc. — after ~/.env)
+# shellcheck disable=SC1090
+[ -r "$HOME/.config/bash/db-clients.sh" ] && . "$HOME/.config/bash/db-clients.sh"
 
 # Aliases + functions
 # shellcheck disable=SC1090

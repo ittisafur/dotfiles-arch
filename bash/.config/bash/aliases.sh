@@ -30,6 +30,7 @@ alias vim='nvim'
 n() { if [ "$#" -eq 0 ]; then command nvim .; else command nvim "$@"; fi; }
 
 # tmux + agent layouts (functions live in tmux-dev.sh)
+# wslp — Omarchy clipboard image → WSL tmux path (~/.local/bin/wslp)
 alias t='tmux attach || tmux new -s Work'
 alias ic='tdl c'
 alias ix='tdl cx'
@@ -63,6 +64,7 @@ alias HRH='cd "$HOME/Works/HRH"'
 alias Kanarys='cd "$HOME/Works/Kanarys"'
 alias AI_Test='cd "$HOME/Works/AI_Test"'
 alias Transcend='cd /run/media/undefined/Transcend'
+alias ittisafurcom='cd "$HOME/Works/website"'
 
 # Home Reading Helper (actual clone paths on this machine)
 alias HRHBE='cd "$HOME/Works/HRH/home-reading-helper-backend"'

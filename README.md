@@ -24,7 +24,7 @@ See [install/README.md](install/README.md).
 | `lazyvim` | Neovim |
 | `mise` | Tool versions (gcloud, node, …) |
 | `tmux` | tmux.conf |
-| `bin` | `token-*`, `weather-unit-toggle` |
+| `bin` | `token-*`, `weather-unit-toggle`, `wslp`, `im-toggle` |
 | `zsh` | Legacy — not stowed |
 | `waybar` | Archived — use `omarchy/` |
 
@@ -34,6 +34,8 @@ See [install/README.md](install/README.md).
 token-set github
 weather-unit-toggle        # °C <-> °F
 weather-c / weather-f
+wslp                         # Omarchy clipboard image/file → WSL tmux path
+                             # Hyprland: SUPER+ALT+V
 ```
 
 ## Secrets

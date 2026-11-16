@@ -86,6 +86,10 @@ o.bind("SUPER + SHIFT + H", "Hermes", {
 -- Hermes TUI / CLI in foot
 o.bind("SUPER + SHIFT + ALT + H", "Hermes CLI", { tui = "hermes", focus = true })
 
+-- Smart paste into WSL tmux (wslp): text → paste-buffer; real image → Image:/path
+-- Prefer this over Ctrl+V / SUPER+V in SSH agent TUIs (those often no-op).
+o.bind("SUPER + ALT + V", "Paste clipboard to WSL", "~/.local/bin/wslp")
+
 -- SUPER+/ was "Monitor scaling up" (easy to hit by accident → looks like zoom/resolution change).
 -- Unbind Omarchy defaults; rebind scale + zoom reset to harder chords.
 hl.unbind("SUPER + SLASH")

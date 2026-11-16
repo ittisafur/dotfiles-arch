@@ -10,6 +10,9 @@ else
 fi
 set +e
 
+# Not on GCE: skip metadata.google.internal probe (hangs ~2 min on some DNS/hotspots)
+export CLOUDSDK_CORE_CHECK_GCE_METADATA=false
+
 CONFIG_NAME="personal"
 PROJECT_ID="ittisafurdotcom"
 
