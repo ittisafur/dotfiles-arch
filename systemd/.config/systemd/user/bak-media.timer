@@ -1,0 +1,11 @@
+[Unit]
+Description=bak: daily local backup of screenshots and recordings
+
+[Timer]
+OnCalendar=*-*-* 04:10:00
+RandomizedDelaySec=600
+Persistent=true
+Unit=bak-media.service
+
+[Install]
+WantedBy=timers.target

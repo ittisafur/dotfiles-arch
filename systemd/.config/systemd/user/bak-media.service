@@ -1,0 +1,11 @@
+[Unit]
+Description=bak: local backup of screenshots and screen recordings; never uses the network
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/bak run media
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=20
+TimeoutStartSec=3h
+TimeoutStopSec=60

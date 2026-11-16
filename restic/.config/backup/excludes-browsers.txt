@@ -1,0 +1,31 @@
+# restic --exclude-file for the `browsers` tag ONLY (never the dependency excludes: extensions ship dist/build/vendor dirs).
+# Keeps cookies, logins, extension code and data, bookmarks, preferences; drops caches that browsers rebuild.
+Cache
+Code Cache
+GPUCache
+GrShaderCache
+ShaderCache
+DawnCache
+DawnGraphiteCache
+DawnWebGPUCache
+GraphiteDawnCache
+Crashpad
+BrowserMetrics
+component_crx_cache
+extensions_crx_cache
+optimization_guide_model_store
+OptGuideOnDeviceModel
+OnDeviceHeadSuggestModel
+screen_ai
+WidevineCdm
+ZxcvbnData
+MEIPreload
+segmentation_platform
+**/Service Worker/CacheStorage
+**/Service Worker/ScriptCache
+SingletonLock
+SingletonCookie
+SingletonSocket
+lockfile
+cache2
+startupCache

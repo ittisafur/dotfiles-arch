@@ -1,0 +1,11 @@
+[Unit]
+Description=bak: hourly attempt at a browser-profile backup (only runs while no browser is open)
+
+[Timer]
+OnCalendar=*-*-* *:20:00
+RandomizedDelaySec=300
+Persistent=true
+Unit=bak-browsers.service
+
+[Install]
+WantedBy=timers.target

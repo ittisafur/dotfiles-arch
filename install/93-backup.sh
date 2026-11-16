@@ -43,6 +43,10 @@ install_backup() {
     log "adopting latest snapshots (existing files are kept)"
     BAK_ADOPT_REPLACE_CLAUDE_MEM=1 "$HOME/.local/bin/bak" adopt learnings || warn "adopt learnings failed (re-run: bak adopt learnings)"
     "$HOME/.local/bin/bak" adopt works --background || warn "could not start the works restore"
+    # browser profiles + keyring (moved in whole; an existing fresh profile/keyring is moved aside as *.pre-adopt.<ts>) and media
+    BAK_ADOPT_REPLACE_BROWSERS=1 "$HOME/.local/bin/bak" adopt browsers --background || warn "could not start the browsers restore"
+    "$HOME/.local/bin/bak" adopt media --background || warn "could not start the media restore"
+    warn "browsers restore in the background: keep browsers closed until 'bak status' shows it done, then log out/in once (keyring)"
     warn "works is restoring in the background: bak status ; restart the claude-mem worker so it opens the restored DB"
   fi
 
@@ -51,9 +55,9 @@ install_backup() {
     return 0
   fi
   if systemctl --user daemon-reload 2>/dev/null; then
-    _timers="bak-learnings.timer bak-works.timer bak-push.timer bak-maintenance.timer"
+    _timers="bak-learnings.timer bak-works.timer bak-browsers.timer bak-media.timer bak-push.timer bak-maintenance.timer"
     if [ -z "${BACKUP_PUSH_IN_VM:-}" ] && command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet; then
-      _timers="bak-learnings.timer bak-works.timer bak-maintenance.timer"
+      _timers="bak-learnings.timer bak-works.timer bak-browsers.timer bak-media.timer bak-maintenance.timer"
       log "virtual machine detected: bak-push.timer not enabled so a test VM cannot write to the real remote (BACKUP_PUSH_IN_VM=1 to override)"
     fi
     # shellcheck disable=SC2086

@@ -3,7 +3,7 @@
 # `push` copies to R2 whenever the network allows and silently no-ops when it does not.
 #
 #   bak init                          create the LOCAL repo; also the remote one when reachable
-#   bak run [learnings|works|all] [--dry-run]     stage 1: back up to the local repo (never uses the network)
+#   bak run [learnings|works|browsers|media|all] [--dry-run]     stage 1: back up to the local repo (never uses the network)
 #   bak push                          stage 2: restic copy local -> R2 (retry+backoff, resumable, kill-safe, flock)
 #   bak projects                      list project dirs auto-discovered outside the works roots (marker, size, git or not)
 #   bak status                        local snapshots, NOT-YET-PUSHED counts, last push age, background restore
@@ -13,7 +13,7 @@
 #   bak maintenance                   weekly: local forget+prune+check; remote forget, monthly prune/data-check, optional copy
 #   bak copy                          copy local -> BAK_REPOSITORY2 (optional second remote, e.g. rclone:gdrive:backup)
 #   bak restore <tag> <dir> [snap]    read from local if it has the tag, else from R2 (refuses / and $HOME)
-#   bak adopt [learnings|works] [--background]   fresh machine: restore without overwriting existing files
+#   bak adopt [learnings|works|browsers|media] [--background]   fresh machine: restore without overwriting existing files
 #   bak drill                         restore learnings to a scratch dir and verify it
 #   bak r2-setup [--apply]            Cloudflare bucket + 90-day Infrequent Access rule (dry-run by default)
 #
@@ -23,6 +23,13 @@
 #                            is a dir directly holding .git, package.json, pyproject.toml, Cargo.toml, go.mod, Makefile,
 #                            Dockerfile, .notes ... Topmost only; skipped if > BAK_PROJECT_MAX_GB after dependency excludes.
 #                            Final list: <state>/projects.list. `bak adopt works` restores them to their original paths.
+#       browsers  (hourly, only while no browser runs) = Chrome/Chromium/Brave/Vivaldi/Edge/Firefox profiles (cookies, extensions,
+#                            logins) + ~/.local/share/keyrings (the key that decrypts them with --password-store=gnome-libsecret),
+#                            minus caches (restic/.config/backup/excludes-browsers.txt). A live profile is NEVER copied: with a
+#                            browser open the run is skipped. Restore: `bak adopt browsers` (BAK_ADOPT_REPLACE_BROWSERS=1 moves
+#                            an existing profile/keyring aside as *.pre-adopt.<ts> first). Logins only decrypt on a machine
+#                            whose login password matches the old one (or after unlocking the restored keyring once).
+#       media     (daily)  = ~/Pictures ~/Videos (screenshots, screen recordings); secondary, pushed last.
 #
 # Config: env or ~/.config/backup/bak.env (BAK_* KEY=VALUE lines; the environment wins):
 #   BAK_LOCAL_REPO (default <state>/local)  BAK_REPOSITORY (remote, else token restic_repository)  BAK_REPOSITORY2
@@ -60,6 +67,12 @@ LEARN_PATHS=${BAK_LEARN_PATHS:-"$HOME/.claude/projects $HOME/.claude/plans $HOME
 CHECK_SUBSET=${BAK_CHECK_SUBSET:-10%}
 STALE_LEARNINGS=${BAK_STALE_LEARNINGS:-10800}   # 3h
 STALE_WORKS=${BAK_STALE_WORKS:-129600}          # 36h
+STALE_BROWSERS=${BAK_STALE_BROWSERS:-1209600}   # 14d (browsers are only copied while closed)
+STALE_MEDIA=${BAK_STALE_MEDIA:-604800}          # 7d
+BROWSER_PATHS=${BAK_BROWSER_PATHS:-"$HOME/.config/google-chrome $HOME/.config/chromium $HOME/.config/BraveSoftware $HOME/.config/vivaldi $HOME/.config/microsoft-edge $HOME/.mozilla $HOME/.config/mozilla $HOME/.local/share/keyrings"}
+BROWSER_PROCS=${BAK_BROWSER_PROCS:-"chrome chromium brave vivaldi-bin msedge firefox"}
+MEDIA_PATHS=${BAK_MEDIA_PATHS:-"$HOME/Pictures $HOME/Videos"}
+ALL_TAGS="learnings works browsers media"
 LIMIT_UP=${BAK_LIMIT_UPLOAD:-2048}              # KiB/s, applies to push/remote ops
 LIMIT_DOWN=${BAK_LIMIT_DOWNLOAD:-0}
 PUSH_RETRIES=${BAK_PUSH_RETRIES:-3}
@@ -83,12 +96,20 @@ notify_fail() {
   notify-send -u critical "bak: $1 failed" "see: bak status or journalctl --user -u bak-$1" >/dev/null 2>&1 || true
 }
 
-excludes_file() {
-  local f
-  for f in "${BAK_EXCLUDES:-}" "$HOME/.config/backup/excludes.txt" "$DOTFILES/restic/.config/backup/excludes.txt"; do
+excludes_file() { # [name]  default excludes.txt; browsers use excludes-browsers.txt (never the dependency excludes: dist/build/vendor dirs inside extensions must be kept)
+  local f name=${1:-excludes.txt}
+  for f in "$([ "$name" = excludes.txt ] && printf '%s' "${BAK_EXCLUDES:-}")" "$HOME/.config/backup/$name" "$DOTFILES/restic/.config/backup/$name"; do
     [ -n "$f" ] && [ -r "$f" ] && { printf '%s' "$f"; return 0; }
   done
-  die "excludes file not found (stow the restic package or set BAK_EXCLUDES)"
+  die "excludes file $name not found (stow the restic package or set BAK_EXCLUDES)"
+}
+
+browsers_running() { # prints the first running browser process name; returns 0 when one runs
+  local p
+  for p in $BROWSER_PROCS; do
+    if pgrep -x "$p" >/dev/null 2>&1; then printf '%s' "$p"; return 0; fi
+  done
+  return 1
 }
 
 tok() { # tok name -> value (no trailing newline), empty if missing
@@ -344,7 +365,8 @@ cmd_projects() {
 backup_tag() { # tag dry-run(0/1)  — runs against the LOCAL repo only
   local tag=$1 dry=$2 list rc=0 p n=0
   use_local
-  local -a args=(backup --host "$BAK_HOST" --tag "$tag" --exclude-file "$(excludes_file)" --exclude-caches --retry-lock 10m)
+  local exf; if [ "$tag" = browsers ]; then exf=$(excludes_file excludes-browsers.txt); else exf=$(excludes_file); fi
+  local -a args=(backup --host "$BAK_HOST" --tag "$tag" --exclude-file "$exf" --exclude-caches --retry-lock 10m)
   [ "$dry" = 1 ] && args+=(--dry-run -vv)
   case $tag in
     learnings)
@@ -377,6 +399,23 @@ backup_tag() { # tag dry-run(0/1)  — runs against the LOCAL repo only
       fi
       restic "${args[@]}" "${roots[@]}" || rc=$?
       ;;
+    browsers)
+      local b roots=()
+      if [ "$dry" = 0 ] && b=$(browsers_running); then
+        say "browsers: skipped ($b is running; a live profile is never copied)"; return 10
+      fi
+      for p in $BROWSER_PATHS; do [ -e "$p" ] && roots+=("$p"); done
+      [ "${#roots[@]}" -gt 0 ] || { say "browsers: no profile dirs found"; return 10; }
+      say "browsers: ${#roots[@]} path(s)"
+      restic "${args[@]}" "${roots[@]}" || rc=$?
+      ;;
+    media)
+      local roots=()
+      for p in $MEDIA_PATHS; do [ -d "$p" ] && roots+=("$p"); done
+      [ "${#roots[@]}" -gt 0 ] || { say "media: no Pictures/Videos dirs"; return 10; }
+      say "media: ${#roots[@]} dir(s)"
+      restic "${args[@]}" "${roots[@]}" || rc=$?
+      ;;
     *) die "unknown tag: $tag" ;;
   esac
   if [ "$rc" -eq 3 ]; then
@@ -391,13 +430,13 @@ cmd_run() {
   for a in "$@"; do
     case $a in
       --dry-run) dry=1 ;;
-      learnings|works|all) which=$a ;;
+      learnings|works|browsers|media|all) which=$a ;;
       *) die "run: unknown arg $a" ;;
     esac
   done
   [ "$dry" = 1 ] || NOTIFY_TAG=$which   # unattended runs: any die() raises a desktop alert
   setup_password; ensure_local
-  local -a tags=("$which"); [ "$which" = all ] && tags=(learnings works)
+  local -a tags=("$which"); [ "$which" = all ] && read -ra tags <<<"$ALL_TAGS"
   local t rc
   for t in "${tags[@]}"; do
     if command -v flock >/dev/null 2>&1 && [ "$dry" = 0 ]; then
@@ -405,6 +444,7 @@ cmd_run() {
       flock -n 9 || { say "$t: another run in progress, skipping"; continue; }
     fi
     rc=0; backup_tag "$t" "$dry" || rc=$?
+    [ "$rc" -eq 10 ] && continue   # skipped (browser open / nothing to back up): not a success, not a failure
     if [ "$dry" = 0 ]; then
       printf '%s\n' "$rc" >"$STATE_DIR/last-$t.rc"; now >"$STATE_DIR/last-$t.ts"
       [ "$rc" -ne 0 ] && notify_fail "$t"
@@ -491,7 +531,7 @@ cmd_push() {
   RESTIC_REPOSITORY=$REMOTE_REPO restic unlock >/dev/null 2>&1 || true   # drops only stale locks (e.g. after kill -9)
   RESTIC_REPOSITORY=$LOCAL_REPO restic unlock >/dev/null 2>&1 || true
   local t rc=0 r
-  for t in learnings works; do   # small and precious first
+  for t in $ALL_TAGS; do   # small and precious first, bulky and secondary last
     r=0; push_tag "$t" || r=$?
     case $r in
       0) mark_pushed "$t" ;;
@@ -621,10 +661,14 @@ cmd_status() {
   say "local repository: $LOCAL_REPO"
   if [ -d "$LOCAL_REPO" ] && (use_local; restic cat config >/dev/null 2>&1); then
     use_local
-    for tag in learnings works; do
-      lim=$STALE_LEARNINGS; [ "$tag" = works ] && lim=$STALE_WORKS
+    for tag in $ALL_TAGS; do
+      case $tag in works) lim=$STALE_WORKS ;; browsers) lim=$STALE_BROWSERS ;; media) lim=$STALE_MEDIA ;; *) lim=$STALE_LEARNINGS ;; esac
       info=$(latest_info "$tag")
-      if [ -z "$info" ]; then say "  $tag: NO SNAPSHOT"; stale=1; continue; fi
+      if [ -z "$info" ]; then
+        say "  $tag: NO SNAPSHOT"
+        case $tag in browsers|media) ;; *) stale=1 ;; esac   # secondary sets never flag the run as stale on their own
+        continue
+      fi
       ep=${info%%$'\t'*}; id=${info#*$'\t'}; age=$(( $(now) - ep ))
       n=$(unpushed_ids "$tag" | wc -l)
       if [ "$age" -gt "$lim" ]; then say "  $tag: $id, $(ago "$ep") ago  STALE (limit $((lim/3600))h); not yet pushed: $n"; stale=1
@@ -646,7 +690,7 @@ cmd_status() {
   else
     say "remote: not configured (local-only)"
   fi
-  adopt_status_line learnings; adopt_status_line works
+  adopt_status_line learnings; adopt_status_line works; adopt_status_line browsers; adopt_status_line media
   say "work not safely in git:"
   local r gitdir seen=0 rem dirty unp2 p
   while IFS= read -r -d '' gitdir; do
@@ -695,7 +739,7 @@ pick_source() { # tag -> RESTIC_REPOSITORY = local when it has the tag, else rem
 }
 
 cmd_restore() {
-  [ $# -ge 2 ] || die "usage: bak restore <learnings|works> <dir> [snapshot]"
+  [ $# -ge 2 ] || die "usage: bak restore <learnings|works|browsers|media> <dir> [snapshot]"
   local tag=$1 dir=$2 snap=${3:-latest}
   guard_target "$dir"; mkdir -p "$dir"
   setup_password; pick_source "$tag"
@@ -705,6 +749,24 @@ cmd_restore() {
   else
     restic restore "$snap" --target "$dir"
   fi
+}
+
+adopt_browsers() { # $1 = restored copy of the old home. Profiles are moved in whole: a half-merged profile corrupts logins.
+  local src=$1 p rel item ts; ts=$(now)
+  for p in $BROWSER_PATHS; do
+    rel=${p#"$HOME/"}; item=$src/$rel
+    [ -e "$item" ] || continue
+    if [ -e "$HOME/$rel" ] && [ -n "$(ls -A "$HOME/$rel" 2>/dev/null)" ]; then
+      if [ "${BAK_ADOPT_REPLACE_BROWSERS:-}" = 1 ]; then
+        mv "$HOME/$rel" "$HOME/$rel.pre-adopt.$ts"   # moved aside, never deleted
+      else
+        warn "browsers: ~/$rel already exists, kept (BAK_ADOPT_REPLACE_BROWSERS=1 moves it aside and restores)"; continue
+      fi
+    fi
+    mkdir -p "$(dirname "$HOME/$rel")"; mv "$item" "$HOME/$rel"
+    say "browsers: restored ~/$rel"
+  done
+  say "browsers: log out and back in once so the keyring daemon reloads; logins decrypt only with the old login password"
 }
 
 adopt_once() { # one restore+merge attempt; run in a subshell (die only ends the attempt)
@@ -733,7 +795,11 @@ adopt_once() { # one restore+merge attempt; run in a subshell (die only ends the
   [ -d "$tmp$old" ] || die "restored tree has no $old"
   if [ -n "$marker" ]; then stg=${marker%/meta/home}; mv "$stg" "$tmp/_staging"; fi
   mkdir -p "$HOME"
-  (cd "$tmp$old" && tar -cf - --exclude=./.local/state .) | (cd "$HOME" && tar -xf - --skip-old-files) || die "merge failed"
+  if [ "$tag" = browsers ]; then
+    adopt_browsers "$tmp$old"
+  else
+    (cd "$tmp$old" && tar -cf - --exclude=./.local/state .) | (cd "$HOME" && tar -xf - --skip-old-files) || die "merge failed"
+  fi
   say "adopted $tag into $HOME (existing files kept)"
   if [ -d "$tmp/_staging/claude-mem" ]; then
     local src rel n=0 ts suf
@@ -764,7 +830,7 @@ cmd_adopt() {
     case $a in
       --background) bg=1 ;;
       --child) child=1 ;;
-      learnings|works) tag=$a ;;
+      learnings|works|browsers|media) tag=$a ;;
       *) die "adopt: unknown arg $a" ;;
     esac
   done

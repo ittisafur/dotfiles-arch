@@ -1,0 +1,11 @@
+[Unit]
+Description=bak: local backup of browser profiles + keyring (skipped while a browser is open); never uses the network
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/bak run browsers
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=20
+TimeoutStartSec=2h
+TimeoutStopSec=60
