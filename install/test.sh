@@ -599,7 +599,7 @@ else
 fi
 
 # --- one-click / backup / VM rig (presence + syntax; behaviour is covered by install/vm) ---
-for _f in bin/.local/bin/secrets-export bin/.local/bin/secrets-import bin/.local/bin/bak bin/.local/bin/boot-publish \
+for _f in bin/.local/bin/secrets-export bin/.local/bin/secrets-import bin/.local/bin/bak bin/.local/bin/boot-publish bin/.local/bin/boot-otp-setup \
   install/bootstrap.sh install/92-repos.sh install/93-backup.sh install/94-virt.sh \
   install/vm/run.sh install/vm/test-run.sh; do
   if [ -f "$DOTFILES_ROOT/$_f" ]; then

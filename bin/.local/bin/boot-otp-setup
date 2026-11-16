@@ -1,0 +1,103 @@
+#!/bin/sh
+# boot-otp-setup: create the TOTP seed that protects boot.levantarlabs.com/secrets.age.
+# Generates a 160-bit seed, shows it as a QR code (scan it with Google Authenticator / Aegis /
+# 1Password) plus the text seed (save it in Bitwarden/1Password: it is the recovery if the
+# phone is lost), asks for a current code to prove the scan worked (RFC 6238: SHA1, 30 s,
+# +-1 step), then stores it as the worker secret TOTP_SECRET.
+#
+#   boot-otp-setup            generate, confirm, then `wrangler secret put TOTP_SECRET`
+#   boot-otp-setup --dry-run  everything except the wrangler call (prints what it would do)
+#   boot-otp-setup --no-put   generate and confirm only; print the seed, do not store it
+#
+# The seed is never written to disk, to a log or into the secrets bundle: it lives in shell
+# variables and a pipe. Run this yourself in a terminal, not through an assistant.
+# Env: BOOT_REPO (default ~/Works/LevantarLabs/boot).
+# Test hooks (non-interactive): BOOT_OTP_SEED (use this seed), BOOT_OTP_CODE (code to confirm).
+
+set -eu
+umask 077
+
+BOOT_REPO=${BOOT_REPO:-$HOME/Works/LevantarLabs/boot}
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+log() { printf '%s\n' "$*"; }
+
+mode=put
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) mode=dry; shift ;;
+    --no-put) mode=noput; shift ;;
+    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown option: $1" ;;
+  esac
+done
+
+PY=/usr/bin/python3
+[ -x "$PY" ] || die "/usr/bin/python3 missing"
+
+# HMAC-SHA1 TOTP via python stdlib; seed on stdin (never argv), prints the 3 valid codes (-1,0,+1).
+totp_codes() {
+  "$PY" -I -c '
+import sys, base64, hmac, hashlib, struct, time
+seed = sys.stdin.read().strip()
+key = base64.b32decode(seed + "=" * (-len(seed) % 8))
+step = int(time.time()) // 30
+for s in (step - 1, step, step + 1):
+    h = hmac.new(key, struct.pack(">Q", s), hashlib.sha1).digest()
+    o = h[-1] & 15
+    print("%06d" % ((struct.unpack(">I", h[o:o+4])[0] & 0x7fffffff) % 1000000))
+'
+}
+
+if [ -n "${BOOT_OTP_SEED:-}" ]; then
+  SEED=$BOOT_OTP_SEED
+else
+  SEED=$("$PY" -I -c 'import os, base64; print(base64.b32encode(os.urandom(20)).decode().rstrip("="))')
+fi
+[ "${#SEED}" -eq 32 ] || die "unexpected seed length"
+
+URL="otpauth://totp/Boot:levantarlabs?secret=$SEED&issuer=Boot"
+if [ -z "${BOOT_OTP_CODE:-}" ]; then
+  command -v qrencode >/dev/null 2>&1 || die "qrencode missing (omarchy pkg add qrencode)"
+  qrencode -t ansiutf8 "$URL"
+fi
+log "Scan the QR code with your authenticator app."
+log "Seed (save it in Bitwarden/1Password NOW: it is the only recovery if the phone is lost):"
+log "  $SEED"
+
+if [ "$mode" = put ]; then
+  command -v wrangler >/dev/null 2>&1 || command -v npx >/dev/null 2>&1 || die "neither wrangler nor npx found"
+  [ -d "$BOOT_REPO" ] || die "no boot repo at $BOOT_REPO (set BOOT_REPO)"
+fi
+
+n=0
+while :; do
+  code=${BOOT_OTP_CODE:-}
+  if [ -z "$code" ]; then
+    ( : </dev/tty ) 2>/dev/null || die "no terminal to read the confirmation code"
+    printf 'Current 6-digit code from the app: ' >/dev/tty
+    IFS= read -r code </dev/tty || die "no code entered"
+  fi
+  if printf '%s\n' "$SEED" | totp_codes | grep -qx "$code" 2>/dev/null && [ "${#code}" -eq 6 ]; then
+    log "code ok"; break
+  fi
+  n=$((n + 1))
+  [ "$n" -lt 3 ] || die "code did not match after 3 attempts; nothing stored"
+  [ -z "${BOOT_OTP_CODE:-}" ] || die "BOOT_OTP_CODE did not match"
+  log "wrong code, try again (is the phone clock right?)"
+done
+
+case "$mode" in
+  noput) log "--no-put: not stored. Seed shown above only."; exit 0 ;;
+  dry)
+    if command -v wrangler >/dev/null 2>&1; then w=wrangler; else w="npx wrangler"; fi
+    log "dry-run: would run: cd $BOOT_REPO && printf '%s' \"\$SEED\" | $w secret put TOTP_SECRET"
+    exit 0 ;;
+esac
+
+cd "$BOOT_REPO"
+if command -v wrangler >/dev/null 2>&1; then
+  printf '%s' "$SEED" | wrangler secret put TOTP_SECRET || die "wrangler secret put failed"
+else
+  printf '%s' "$SEED" | npx wrangler secret put TOTP_SECRET || die "wrangler secret put failed"
+fi
+log "stored TOTP_SECRET. Deploy the worker if it is not live yet."

@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://boot.levantarlabs.com | sh
 #
-# Asks for: the sudo password, then the secrets-bundle passphrase (both via /dev/tty,
+# Asks for: the sudo password, an authenticator code, then the secrets-bundle passphrase (via /dev/tty,
 # so piping this script into sh is fine). Then: restores ~/.tokens, ~/.env and SSH
 # key, clones the private dotfiles repo using the GitHub token from the bundle
 # (never placed in a URL), runs FORCE=1 ./install/main.sh and ./install/test.sh.
@@ -14,6 +14,7 @@
 #   DOTFILES_DIR=$HOME/dotfiles
 #   BOOTSTRAP_SKIP="pkgs import gh clone run"   any of these steps, space separated
 #   BOOTSTRAP_BUNDLE=FILE                       use a local bundle instead of BOOT_URL
+#   BOOT_OTP=123456                             authenticator code (else prompted; ~/.tokens/.boot bearer skips it)
 #
 # Manual by nature afterwards: gcloud auth login (x3), bw login / op signin,
 # one re-login for the docker group.
@@ -63,12 +64,52 @@ command -v age >/dev/null 2>&1 || die "age is required"
 command -v curl >/dev/null 2>&1 || die "curl is required"
 
 # ---- 2. restore secrets (same rules as bin/.local/bin/secrets-import) -------------
+# Download the bundle: bearer from ~/.tokens/.boot when present (trusted machine), else an
+# authenticator code (env BOOT_OTP, or prompted from /dev/tty; 3 attempts). Secrets go to
+# curl through a stdin config, never argv.
+fetch_bundle() { # $1 url, $2 dest
+  _url=$1; _out=$2; _tok="$HOME/.tokens/.boot"; _try=0; _bearer=0
+  [ -s "$_tok" ] && [ -r "$_tok" ] && _bearer=1
+  while :; do
+    if [ "$_bearer" -eq 1 ]; then
+      _hc=$(printf 'header = "Authorization: Bearer %s"\n' "$(tr -d '\n' <"$_tok")" \
+        | curl -sS -K - -D "$_out.hdr" -o "$_out" -w '%{http_code}' "$_url") || die "could not reach $_url"
+    else
+      _code=${BOOT_OTP:-}; BOOT_OTP=
+      if [ -z "$_code" ]; then
+        ( : </dev/tty ) 2>/dev/null || die "no terminal for the authenticator code (set BOOT_OTP=123456)"
+        printf 'Authenticator code: ' >/dev/tty
+        IFS= read -r _code </dev/tty || die "no authenticator code entered"
+      fi
+      case "$_code" in
+        [0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+        *) _try=$((_try + 1)); [ "$_try" -lt 3 ] || die "no valid authenticator code after 3 attempts"
+           warn "the code is 6 digits; try again"; continue ;;
+      esac
+      _hc=$(printf 'header = "X-Boot-OTP: %s"\n' "$_code" \
+        | curl -sS -K - -D "$_out.hdr" -o "$_out" -w '%{http_code}' "$_url") || die "could not reach $_url"
+    fi
+    case "$_hc" in
+      200) rm -f "$_out.hdr"; return 0 ;;
+      429) _ra=$(grep -i '^retry-after:' "$_out.hdr" | tr -d '\r' | cut -d: -f2- | tr -d ' ')
+           die "downloads are locked after too many wrong codes; retry in ${_ra:-?} seconds (or use a machine with ~/.tokens/.boot)" ;;
+      401) if [ "$_bearer" -eq 1 ]; then
+             warn "the saved bearer token was rejected; falling back to an authenticator code"; _bearer=0; continue
+           fi
+           _try=$((_try + 1))
+           [ "$_try" -lt 3 ] || die "invalid authenticator code (3 attempts); check the time on your phone"
+           warn "invalid authenticator code ($_try/3); wait for the next code and try again" ;;
+      *) die "download failed: HTTP $_hc from $_url" ;;
+    esac
+  done
+}
+
 import_secrets() {
   TMPD=$(mktemp -d)
   if [ -n "${BOOTSTRAP_BUNDLE:-}" ]; then
     cp "$BOOTSTRAP_BUNDLE" "$TMPD/secrets.age"
   else
-    curl -fsSL "$BOOT_URL/secrets.age" -o "$TMPD/secrets.age" || die "could not download bundle from $BOOT_URL"
+    fetch_bundle "$BOOT_URL/secrets.age" "$TMPD/secrets.age"
   fi
   [ -s "$TMPD/secrets.age" ] || die "empty bundle"
   age -d -o "$TMPD/bundle.tar" "$TMPD/secrets.age" || die "decryption failed (wrong passphrase?)"
@@ -90,7 +131,7 @@ import_secrets() {
 }
 
 if skip import; then log "skip: import"; else
-  log "==> restoring secrets (passphrase prompt)"
+  log "==> restoring secrets (authenticator code, then passphrase)"
   import_secrets
 fi
 
