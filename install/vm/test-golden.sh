@@ -6,7 +6,10 @@ VM=${GOLDEN:-omarchy-golden}; C="virsh -c qemu:///system"; OUT=${1:-/tmp/dotfile
 $C snapshot-revert "$VM" fresh --running
 IP=''; for _ in $(seq 1 60); do IP=$($C domifaddr "$VM" 2>/dev/null | awk '/ipv4/{sub("/.*","",$4);print $4;exit}'); [ -n "$IP" ] && break; sleep 3; done
 [ -n "$IP" ] || { echo "no VM ip" >&2; exit 3; }
-SSH="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ${VM_USER:-$USER}@$IP"
+SSH="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=5 ${VM_USER:-$USER}@$IP"
+# a stale DHCP lease can answer domifaddr before the guest is up: wait until sshd really accepts the key
+OK=''; for _ in $(seq 1 60); do $SSH true 2>/dev/null && { OK=1; break; }; sleep 3; done
+[ -n "$OK" ] || { echo "ssh to $IP never became ready" >&2; exit 4; }
 tar -C "$ROOT" --exclude='./.notes' --exclude='*.log' -cf - . | $SSH 'rm -rf ~/dotfiles; mkdir ~/dotfiles && tar -C ~/dotfiles -xf -'
 set +e
 $SSH "cd ~/dotfiles && FORCE=1 SKIP='${SKIP:-}' sh install/main.sh" >"$OUT/main.out" 2>&1; echo $? >"$OUT/main.rc"

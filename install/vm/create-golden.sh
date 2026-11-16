@@ -6,7 +6,7 @@ VM=${VM:-omarchy-golden}
 ISO=${OMARCHY_ISO:-$HOME/Downloads/omarchy.iso}
 [ -f "$ISO" ] || { echo "missing ISO: $ISO" >&2; exit 1; }
 # NOTE: no --tpm (94-virt.sh does not install swtpm)
-virt-install --connect qemu:///system --name "$VM" --memory 8192 --vcpus 4 \
+virt-install --connect qemu:///system --name "$VM" --memory "${VM_RAM_MB:-12288}" --vcpus "${VM_CPUS:-10}" \
   --disk size=60,format=qcow2,bus=virtio --cdrom "$ISO" \
   --boot uefi --osinfo archlinux --graphics spice --video virtio \
   --network network=default,model=virtio
