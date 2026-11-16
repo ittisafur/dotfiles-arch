@@ -49,6 +49,11 @@ else
   KEEPALIVE_PID=$!
   command -v omarchy >/dev/null 2>&1 || die "this installer targets Omarchy (omarchy CLI not found)"
   log "==> base packages"
+  # A fresh Omarchy image ships without pacman sync databases ("target not found: age"): refresh once.
+  if ! { [ -e /var/lib/pacman/sync/core.db ] && [ -e /var/lib/pacman/sync/extra.db ]; }; then
+    log "refreshing pacman databases"
+    sudo pacman -Sy --noconfirm || warn "pacman -Sy failed"
+  fi
   for _p in age git stow rclone github-cli; do
     if pacman -Q "$_p" >/dev/null 2>&1; then log "present: $_p"; else omarchy pkg add "$_p" || die "failed to install $_p"; fi
   done
