@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# sync-shutdown — close the apps, snapshot everything with bak, push to R2 if online (bounded), then power off.
+#
+#   sync-shutdown [poweroff|reboot]     default poweroff; detaches itself (survives closing the terminal/menu)
+#
+#   SYNC_SHUTDOWN_DEADLINE=300   seconds allowed for snapshots + push; past it the machine powers off anyway
+#   SYNC_SHUTDOWN_DRY=1          print every step, close/stop nothing
+#   SYNC_SHUTDOWN_SYNC_ONLY=1    really snapshot + push, but close no windows and do not power off (test)
+#
+# Order: 1) close all windows (browsers exit cleanly, so `bak run browsers` can copy their profiles and last tabs)
+# 2) bak run all (local, fast) 3) bak push (R2; no-ops offline) 4) systemctl poweroff|reboot.
+# Sync trouble NEVER blocks the shutdown: it is logged to <state>/sync-shutdown.log and shown as a notification.
+set -u
+ACTION=poweroff; RUN=0
+for a in "$@"; do
+  case $a in poweroff|reboot) ACTION=$a ;; --run) RUN=1 ;; *) echo "usage: sync-shutdown [poweroff|reboot]" >&2; exit 2 ;; esac
+done
+DEADLINE=${SYNC_SHUTDOWN_DEADLINE:-300}
+DRY=${SYNC_SHUTDOWN_DRY:-}
+SYNC_ONLY=${SYNC_SHUTDOWN_SYNC_ONLY:-}
+BAK=${BAK_BIN:-$HOME/.local/bin/bak}
+STATE=${BAK_STATE_DIR:-$HOME/.local/state/bak}
+LOG=$STATE/sync-shutdown.log
+mkdir -p "$STATE"
+
+if [ "$RUN" = 0 ]; then
+  [ -z "$DRY" ] || exec "$0" "$ACTION" --run
+  # detach from the menu/terminal that started us: closing windows must not kill this script
+  exec systemd-run --user --collect --quiet --unit="sync-shutdown-$(date +%s)" \
+    --property=RuntimeMaxSec=$((DEADLINE + 180)) --setenv=PATH --setenv=HYPRLAND_INSTANCE_SIGNATURE --setenv=OMARCHY_PATH \
+    --setenv=SYNC_SHUTDOWN_DEADLINE="$DEADLINE" "$0" "$ACTION" --run
+fi
+
+log() { printf '%s %s\n' "$(date '+%F %T')" "$*" | tee -a "$LOG" >&2; }
+note() { # title body [urgency]
+  if command -v omarchy-notification-send >/dev/null 2>&1; then omarchy-notification-send ${3:+-u "$3"} "$1" "$2" 2>/dev/null || true
+  else notify-send ${3:+-u "$3"} -a bak "$1" "$2" 2>/dev/null || true; fi
+}
+run() { # a command that is only echoed in dry mode
+  if [ -n "$DRY" ]; then log "DRY: $*"; return 0; fi
+  "$@"
+}
+left() { local l=$((DEADLINE - ($(date +%s) - T0))); [ "$l" -gt 5 ] && echo "$l" || echo 5; }
+browsers_up() { for p in chrome chromium brave vivaldi-bin msedge firefox; do pgrep -x "$p" >/dev/null 2>&1 && return 0; done; return 1; }
+
+T0=$(date +%s)
+log "sync-shutdown $ACTION: start (deadline ${DEADLINE}s${DRY:+, DRY})"
+note "Syncing before ${ACTION}" "Backing up and pushing to R2 (max ${DEADLINE}s)"
+
+# 1) close apps so browser profiles/sessions are flushed
+if [ -z "$SYNC_ONLY" ] && command -v omarchy-hyprland-window-close-all >/dev/null 2>&1; then
+  run timeout 20s omarchy-hyprland-window-close-all --wait || log "window close timed out (continuing)"
+fi
+if [ -z "$DRY" ] && [ -z "$SYNC_ONLY" ]; then
+  for _ in $(seq 1 15); do browsers_up || break; sleep 1; done
+  browsers_up && log "a browser is still running: its profile will be skipped (tabs set still saved)"
+fi
+
+# 2) local snapshots, 3) push
+rc=0
+run timeout "$(left)" "$BAK" run all || { rc=$?; log "bak run all rc=$rc"; }
+run timeout "$(left)" "$BAK" push || { rc=$?; log "bak push rc=$rc"; }
+if [ -z "$DRY" ]; then
+  log "$("$BAK" status 2>&1 | grep -E 'last successful push|not yet pushed: [1-9]' | tr '\n' ';')"
+fi
+
+# 4) power off, always
+if [ "$rc" -ne 0 ]; then note "Sync problem" "see $LOG; shutting down anyway" critical; fi
+log "powering off via systemctl $ACTION after $(( $(date +%s) - T0 ))s"
+if [ -n "$SYNC_ONLY" ]; then log "SYNC_ONLY: not powering off"; exit "$rc"; fi
+run systemctl "$ACTION" --no-wall
