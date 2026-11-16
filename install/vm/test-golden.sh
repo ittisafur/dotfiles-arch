@@ -1,0 +1,16 @@
+#!/bin/sh
+# Tier 3 runner: revert golden libvirt VM to snapshot `fresh`, run installer + tests over SSH. Not run by the agent.
+set -eu
+HERE=$(CDPATH= cd -P -- "$(dirname "$0")" && pwd); ROOT=$(CDPATH= cd -P -- "$HERE/../.." && pwd)
+VM=${GOLDEN:-omarchy-golden}; C="virsh -c qemu:///system"; OUT=${1:-/tmp/dotfiles-vm3-out}; mkdir -p "$OUT"
+$C snapshot-revert "$VM" fresh --running
+IP=''; for _ in $(seq 1 60); do IP=$($C domifaddr "$VM" 2>/dev/null | awk '/ipv4/{sub("/.*","",$4);print $4;exit}'); [ -n "$IP" ] && break; sleep 3; done
+[ -n "$IP" ] || { echo "no VM ip" >&2; exit 3; }
+SSH="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ${VM_USER:-$USER}@$IP"
+tar -C "$ROOT" --exclude='./.notes' --exclude='*.log' -cf - . | $SSH 'rm -rf ~/dotfiles; mkdir ~/dotfiles && tar -C ~/dotfiles -xf -'
+set +e
+$SSH "cd ~/dotfiles && FORCE=1 SKIP='${SKIP:-}' sh install/main.sh" >"$OUT/main.out" 2>&1; echo $? >"$OUT/main.rc"
+$SSH "cd ~/dotfiles && sh install/test.sh" >"$OUT/test.out" 2>&1; echo $? >"$OUT/test.rc"
+set -e
+echo "main rc=$(cat "$OUT/main.rc") test rc=$(cat "$OUT/test.rc")"
+[ "$(cat "$OUT/main.rc")" = 0 ] && [ "$(cat "$OUT/test.rc")" = 0 ]

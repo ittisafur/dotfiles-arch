@@ -1,0 +1,14 @@
+#!/bin/sh
+# Shim for the Omarchy CLI inside the test container. Logs every call to $SHIM_LOG.
+LOG=${SHIM_LOG:-/tmp/omarchy-shim.log}
+printf '%s\n' "omarchy $*" >>"$LOG"
+case "$1 $2 $3" in
+  "pkg add "*)     shift 2; exec sudo pacman -S --noconfirm --needed "$@" ;;
+  "pkg aur add")   printf 'shim: AUR unavailable in container, skipping %s\n' "$4" >&2; exit 1 ;;
+esac
+case "$1" in
+  version) echo "4.5.0-shim" ;;
+  install) case " $* " in *" --check "*) exit 1 ;; esac; exit 0 ;;
+  webapp|refresh|restart|setup) exit 0 ;;
+  *) exit 0 ;;
+esac
