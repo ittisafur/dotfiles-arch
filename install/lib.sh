@@ -150,7 +150,9 @@ sudo_session_begin() {
     warn "no tty and no cached sudo; sudo-dependent steps may warn"
     return 0
   fi
-  sudo -v || { warn "sudo -v failed; continuing without sudo session"; return 0; }
+  # `sudo -v` can demand a password even when `sudo -n true` already works (NOPASSWD rules
+  # that are not the last match); only validate when passwordless sudo is not available.
+  sudo -n true 2>/dev/null || sudo -v || { warn "sudo -v failed; continuing without sudo session"; return 0; }
   if _sudo_nopasswd_wanted && _sudo_nopasswd_begin; then
     return 0
   fi
