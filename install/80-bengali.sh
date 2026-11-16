@@ -46,6 +46,13 @@ EOF
       'gtk-im-module="fcitx"' >"$HOME/.gtkrc-2.0"
   fi
 
+  # Stop a running fcitx5 BEFORE writing its profile: on exit it saves its in-memory (default) profile
+  # and would overwrite what we write below (seen on a fresh desktop session).
+  if pgrep -x fcitx5 >/dev/null 2>&1; then
+    pkill -x fcitx5 >/dev/null 2>&1 || true
+    sleep 2
+  fi
+
   # Persist US + OpenBangla in the fcitx5 profile (survives restarts)
   ensure_dir "$HOME/.config/fcitx5"
   cat >"$HOME/.config/fcitx5/profile" <<'EOF'
