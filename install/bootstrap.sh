@@ -67,13 +67,36 @@ command -v curl >/dev/null 2>&1 || die "curl is required"
 # Download the bundle: bearer from ~/.tokens/.boot when present (trusted machine), else an
 # authenticator code (env BOOT_OTP, or prompted from /dev/tty; 3 attempts). Secrets go to
 # curl through a stdin config, never argv.
+# The bearer is only ever sent to https://<pinned boot host> (or the host named in
+# BOOT_ALLOW_BEARER_HOST for a self-hosted worker): https only, no userinfo, port empty/443,
+# exact host match. Anything else (http://, localhost, look-alikes) uses the authenticator code.
+bearer_url_ok() { # $1 url
+  case "$1" in *[[:space:]\\]*|*[[:cntrl:]]*) return 1 ;; esac
+  case "$1" in https://*) ;; *) return 1 ;; esac
+  _r=${1#https://}; _a=${_r%%[/?#]*}
+  case "$_a" in *@*|*\[*|'') return 1 ;; esac
+  case "$_a" in
+    *:*) _h=${_a%%:*}; _p=${_a#*:}
+         case "$_p" in ''|443) ;; *) return 1 ;; esac ;;
+    *) _h=$_a ;;
+  esac
+  _h=$(printf '%s' "$_h" | tr 'A-Z' 'a-z')
+  _allow=boot.levantarlabs.com
+  [ "$_h" = "$_allow" ] && return 0
+  [ -n "${BOOT_ALLOW_BEARER_HOST:-}" ] && [ "$_h" = "$(printf '%s' "$BOOT_ALLOW_BEARER_HOST" | tr 'A-Z' 'a-z')" ] && return 0
+  return 1
+}
+
 fetch_bundle() { # $1 url, $2 dest
   _url=$1; _out=$2; _tok="$HOME/.tokens/.boot"; _try=0; _bearer=0
-  [ -s "$_tok" ] && [ -r "$_tok" ] && _bearer=1
+  if [ -s "$_tok" ] && [ -r "$_tok" ]; then
+    if bearer_url_ok "$_url"; then _bearer=1
+    else warn "not sending the saved bearer to this URL (only https://boot.levantarlabs.com); using an authenticator code"; fi
+  fi
   while :; do
     if [ "$_bearer" -eq 1 ]; then
       _hc=$(printf 'header = "Authorization: Bearer %s"\n' "$(tr -d '\n' <"$_tok")" \
-        | curl -sS -K - -D "$_out.hdr" -o "$_out" -w '%{http_code}' "$_url") || die "could not reach $_url"
+        | curl -sS --proto '=https' --proto-redir '=https' -K - -D "$_out.hdr" -o "$_out" -w '%{http_code}' "$_url") || die "could not reach $_url"
     else
       _code=${BOOT_OTP:-}; BOOT_OTP=
       if [ -z "$_code" ]; then

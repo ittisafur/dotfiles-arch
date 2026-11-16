@@ -58,7 +58,7 @@ fi
 URL="otpauth://totp/Boot:levantarlabs?secret=$SEED&issuer=Boot"
 if [ -z "${BOOT_OTP_CODE:-}" ]; then
   command -v qrencode >/dev/null 2>&1 || die "qrencode missing (omarchy pkg add qrencode)"
-  qrencode -t ansiutf8 "$URL"
+  printf '%s' "$URL" | qrencode -t ansiutf8
 fi
 log "Scan the QR code with your authenticator app."
 log "Seed (save it in Bitwarden/1Password NOW: it is the only recovery if the phone is lost):"
