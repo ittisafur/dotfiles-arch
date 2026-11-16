@@ -264,8 +264,10 @@ stage_claude_mem() {
 # ---------- project discovery (works) ----------
 
 PROJECT_MARKERS_DEFAULT=".git package.json pyproject.toml requirements.txt setup.py Cargo.toml go.mod composer.json pom.xml build.gradle build.gradle.kts Gemfile mix.exs pubspec.yaml CMakeLists.txt Makefile *.sln deno.json wrangler.toml wrangler.jsonc Dockerfile .notes"
+# hidden dirs (name starts with '.') are never searched or reported; ~/go/pkg (module cache) is pruned by path.
+# BAK_PROJECT_INCLUDE (space separated dirs, absolute or ~/) are always added with marker 'include' (size guard bypassed).
 # dirs never searched (dependency/cache/app data) on top of every slash-free entry of excludes.txt
-PROJECT_PRUNE_DEFAULT="node_modules vendor target .venv venv dist build __pycache__ .cache .local .config .npm .cargo .rustup .mozilla .var snap Downloads .Trash Trash"
+PROJECT_PRUNE_DEFAULT="node_modules vendor target .venv venv dist build __pycache__ .cache .local .config .npm .cargo .rustup .mozilla .var snap Downloads .Trash Trash site-packages .tox Library AppData Applications flatpak steam"
 
 discover_projects() { # prints "path<TAB>marker<TAB>size_kb" for project dirs under $HOME outside WORKS_ROOTS; warnings on stderr
   [ "${BAK_PROJECT_DISCOVERY:-1}" = 0 ] && return 0
@@ -283,18 +285,27 @@ discover_projects() { # prints "path<TAB>marker<TAB>size_kb" for project dirs un
   for n in $PROJECT_PRUNE_DEFAULT; do dux+=(--exclude="$n"); done
   # roots (works roots are covered whole) are not searched
   for n in $WORKS_ROOTS; do roots+=("$(readlink -m -- "$n")"); prune+=(-path "$(readlink -m -- "$n")" -o); done
-  prune+=(-path "$state" -o)
+  prune+=(-path "$state" -o -path '*/go/pkg' -o -name '.*' -o)
   for n in $markers; do [ "${#mk[@]}" -gt 0 ] && mk+=(-o); mk+=(-name "$n"); done
   [ "${#mk[@]}" -gt 0 ] || return 0
-  # pass 1: every marker hit -> its parent dir (pruned dirs are never entered; a hit .git/.notes dir is not entered either)
+  # pass 1: every marker hit -> its parent dir. Markers are tested BEFORE pruning so .git/.notes still count;
+  # pruned dirs (incl. every other hidden dir) are never entered; a hit .git/.notes dir is not entered either
   local -a cand=() kept=() keptm=()
   local path marker dir r k skip kb
   while IFS= read -r -d '' path; do
     dir=${path%/*}; marker=${path##*/}
     [ -n "$dir" ] || continue
     cand+=("$dir"$'\t'"$marker")
-  done < <(find "$home" -xdev -maxdepth "$((depth + 1))" \( -type d \( "${prune[@]}" -false \) -prune \) -o \
-             \( \( "${mk[@]}" \) -print0 \( -type d -prune -o -true \) \) 2>/dev/null || true)
+  done < <(find "$home" -xdev -mindepth 1 -maxdepth "$((depth + 1))" \
+             \( \( "${mk[@]}" \) -print0 \( -type d -prune -o -true \) \) -o \
+             \( -type d \( "${prune[@]}" -false \) -prune \) 2>/dev/null || true)
+  for n in ${BAK_PROJECT_INCLUDE:-}; do
+    case $n in "~") n=$HOME ;; "~/"*) n=$HOME/${n#"~/"} ;; esac
+    n=$(readlink -m -- "$n")
+    [ -d "$n" ] || continue
+    case $n in "$home"/*) ;; *) continue ;; esac
+    cand+=("$n"$'\tinclude')
+  done
   # pass 2: topmost only, filters, size guard
   while IFS=$'\t' read -r -d $'\n' dir marker; do
     [ "$dir" = "$home" ] && continue
@@ -310,7 +321,7 @@ discover_projects() { # prints "path<TAB>marker<TAB>size_kb" for project dirs un
     # approximation: du with the same slash-free excludes (-x: one filesystem); apparent size of what restic will read
     kb=$(du -skx "${dux[@]}" -- "$dir" 2>/dev/null | awk '{print $1}') || kb=0
     kb=${kb:-0}
-    if [ "$kb" -gt $(( maxgb * 1024 * 1024 )) ]; then
+    if [ "$marker" != include ] && [ "$kb" -gt $(( maxgb * 1024 * 1024 )) ]; then
       warn "project $dir skipped: $((kb / 1024)) MB > BAK_PROJECT_MAX_GB=$maxgb"
       kept+=("$dir"); continue    # still topmost: its children must not be backed up on their own either
     fi
