@@ -31,6 +31,16 @@ return {
         -- JSON/YAML
         json = { "prettier" },
         yaml = { "prettier" },
+
+        -- Shell: sh/bash use LazyVim's default shfmt; shfmt cannot format zsh, beautysh can
+        zsh = { "beautysh" },
+
+        -- Docker (dockerfmt: actively maintained, v1.0.0)
+        dockerfile = { "dockerfmt" },
+
+        -- C/C++ (clang-format from LLVM)
+        c = { "clang-format" },
+        cpp = { "clang-format" },
       },
     },
   },

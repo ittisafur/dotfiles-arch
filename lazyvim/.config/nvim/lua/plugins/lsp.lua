@@ -24,6 +24,8 @@ return {
         "solidity-ls",
         "gopls",
         "jdtls",
+        "bash-language-server",
+        -- terraform-ls / tflint come from the lazyvim terraform extra (lazyvim.json)
 
         -- Formatters (rustfmt via rustup — not in mason registry)
         "prettier",
@@ -31,11 +33,20 @@ return {
         "stylua",
         "shfmt",
         "phpcbf",
+        "beautysh",
+        "clang-format",
+        "dockerfmt",
 
         -- Linters
         "eslint_d",
         "flake8",
         "shellcheck",
+
+        -- Other tools installed via Mason (2026-11-16)
+        "ast-grep",
+        "badness",
+        "dbt",
+        "shopify-cli",
       },
     },
   },
@@ -225,6 +236,11 @@ return {
         -- Go
         -- ----------------------------------------------------------------
         gopls = {},
+
+        -- ----------------------------------------------------------------
+        -- Bash (bash-language-server, installed via Mason)
+        -- ----------------------------------------------------------------
+        bashls = {},
 
         -- ----------------------------------------------------------------
         -- Lua
