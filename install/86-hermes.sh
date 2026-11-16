@@ -164,15 +164,49 @@ _hermes_install_hub_skills() {
   done
 }
 
+# Put `hermes` on PATH when Omarchy left the binary only under ~/.hermes (common when
+# `omarchy install hermes cli --now` fails the optional Node/browser npm step after uv succeeds).
+_hermes_ensure_cli() {
+  HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
+  export PATH="$HOME/.local/bin:$PATH"
+  if command -v hermes >/dev/null 2>&1; then
+    return 0
+  fi
+  _bin=
+  for _c in \
+    "$HERMES_HOME/hermes-agent/venv/bin/hermes" \
+    "$HERMES_HOME/hermes-agent/.venv/bin/hermes" \
+    "$HERMES_HOME/bin/hermes"
+  do
+    if [ -x "$_c" ]; then _bin=$_c; break; fi
+  done
+  [ -n "$_bin" ] || return 1
+  ensure_dir "$HOME/.local/bin"
+  ln -sfn "$_bin" "$HOME/.local/bin/hermes"
+  log "linked ~/.local/bin/hermes -> $_bin"
+  command -v hermes >/dev/null 2>&1
+}
+
 install_hermes() {
   need_cmd omarchy
 
   # Install Hermes Desktop + self-updating agent runtime (provides `hermes`).
+  # Omarchy's installer can exit non-zero when optional Node browser deps npm-timeout
+  # even after the Python agent (uv) installed cleanly — recover from that.
   if command -v hermes >/dev/null 2>&1 && omarchy install hermes cli --check >/dev/null 2>&1; then
     log "Hermes CLI already healthy"
   else
     log "installing Hermes Desktop + CLI (omarchy install hermes cli --now)"
-    omarchy install hermes cli --now || die "Hermes install failed"
+    if ! omarchy install hermes cli --now; then
+      warn "Hermes install failed; retrying once in 10s"
+      sleep 10
+      omarchy install hermes cli --now || true
+      if _hermes_ensure_cli; then
+        warn "omarchy hermes install reported failure (often npm browser tools); continuing with local CLI"
+      else
+        die "Hermes install failed and no hermes binary under ~/.hermes"
+      fi
+    fi
   fi
 
   if ! pacman -Q hermes-desktop >/dev/null 2>&1; then
@@ -188,6 +222,7 @@ install_hermes() {
   ensure_dir "$HOME/.config/omarchy/defaults"
 
   export PATH="$HOME/.local/bin:$PATH"
+  _hermes_ensure_cli || true
   need_cmd hermes
 
   _hermes_apply_preferences "$DOTFILES_ROOT/hermes/preferences.yaml"
