@@ -16,6 +16,10 @@ supabase:SUPABASE_ACCESS_TOKEN
 resend:RESEND_API_KEY
 cf_itti:CLOUDFLARE_API_TOKEN
 cf_general:CLOUDFLARE_API_TOKEN_GENERAL
+boot:BOOT_TOKEN
+r2_access_key_id:R2_ACCESS_KEY_ID
+r2_secret_access_key:R2_SECRET_ACCESS_KEY
+restic_password:RESTIC_PASSWORD
 "
 
 _token_path() {
