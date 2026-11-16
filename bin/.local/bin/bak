@@ -1,0 +1,776 @@
+#!/usr/bin/env bash
+# bak — local-first restic backups. Syncing is never a blocker: `run` only touches the local disk;
+# `push` copies to R2 whenever the network allows and silently no-ops when it does not.
+#
+#   bak init                          create the LOCAL repo; also the remote one when reachable
+#   bak run [learnings|works|all] [--dry-run]     stage 1: back up to the local repo (never uses the network)
+#   bak push                          stage 2: restic copy local -> R2 (retry+backoff, resumable, kill-safe, flock)
+#   bak status                        local snapshots, NOT-YET-PUSHED counts, last push age, background restore
+#   bak snapshots [--remote]
+#   bak check [--remote] [--quick]    local: structure + 10% data. remote: structure only (data reads cost on IA)
+#   bak forget [--dry-run] [--remote] retention 24 hourly/14 daily/8 weekly/24 monthly (local prunes; remote does not)
+#   bak maintenance                   weekly: local forget+prune+check; remote forget, monthly prune/data-check, optional copy
+#   bak copy                          copy local -> BAK_REPOSITORY2 (optional second remote, e.g. rclone:gdrive:backup)
+#   bak restore <tag> <dir> [snap]    read from local if it has the tag, else from R2 (refuses / and $HOME)
+#   bak adopt [learnings|works] [--background]   fresh machine: restore without overwriting existing files
+#   bak drill                         restore learnings to a scratch dir and verify it
+#   bak r2-setup [--apply]            Cloudflare bucket + 90-day Infrequent Access rule (dry-run by default)
+#
+# Tags: learnings (hourly) = every .notes dir, claude-mem (SQLite-safe copy), ~/.claude memory/plans, agent-skills
+#       works     (daily)  = ~/Works ~/Projects ~/Documents ~/dotfiles incl. .git, minus dependency dirs
+#
+# Config: env or ~/.config/backup/bak.env (BAK_* KEY=VALUE lines; the environment wins):
+#   BAK_LOCAL_REPO (default <state>/local)  BAK_REPOSITORY (remote, else token restic_repository)  BAK_REPOSITORY2
+#   BAK_LIMIT_UPLOAD (KiB/s, default 2048, 0=off)  BAK_LIMIT_DOWNLOAD  BAK_PUSH_RETRIES (3)  BAK_PUSH_BACKOFF (30s)
+#   BAK_PUSH_ALERT_HOURS (24)  BAK_PUSH_TIMEOUT (21600s)  BAK_CONNECT_TIMEOUT (5s)  BAK_SOURCE=local|remote
+#   BAK_TOKENS_DIR BAK_STATE_DIR BAK_EXCLUDES BAK_CLAUDE_MEM_DIR BAK_WORKS_ROOTS BAK_NOTES_ROOT BAK_HOST
+#   BAK_REMOTE_MAX_UNUSED (25%) BAK_REMOTE_MAX_REPACK (1G) BAK_REMOTE_PRUNE_DAYS (30) BAK_CHECK_SUBSET (10%)
+# Secrets come from ~/.tokens/.restic_password .restic_repository .r2_access_key_id .r2_secret_access_key
+# (.restic_repository2). Values are never printed.
+
+set -euo pipefail
+
+# Optional config file: only BAK_* assignments, never executed, never overrides the environment.
+_envf=${BAK_ENV_FILE:-$HOME/.config/backup/bak.env}
+if [ -r "$_envf" ]; then
+  while IFS='=' read -r _k _v || [ -n "${_k:-}" ]; do
+    case $_k in BAK_[A-Z0-9_]*) _v=${_v#\"}; _v=${_v%\"}; [ -n "${!_k+x}" ] || export "$_k=$_v" ;; esac
+  done <"$_envf"
+fi
+
+TOKENS_DIR=${BAK_TOKENS_DIR:-$HOME/.tokens}
+STATE_DIR=${BAK_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/bak}
+LOCAL_REPO=${BAK_LOCAL_REPO:-$STATE_DIR/local}
+STAGING=$STATE_DIR/staging
+CLAUDE_MEM_DIR=${BAK_CLAUDE_MEM_DIR:-$HOME/.claude-mem}
+NOTES_ROOT=${BAK_NOTES_ROOT:-$HOME}
+BAK_HOST=${BAK_HOST:-$(hostname)}
+DOTFILES=${DOTFILES_ROOT:-$HOME/dotfiles}
+WORKS_ROOTS=${BAK_WORKS_ROOTS:-"$HOME/Works $HOME/Projects $HOME/Documents $HOME/dotfiles"}
+LEARN_PATHS=${BAK_LEARN_PATHS:-"$HOME/.claude/projects $HOME/.claude/plans $HOME/.claude/CLAUDE.md $HOME/.claude/settings.json $HOME/Projects/agent-skills"}
+CHECK_SUBSET=${BAK_CHECK_SUBSET:-10%}
+STALE_LEARNINGS=${BAK_STALE_LEARNINGS:-10800}   # 3h
+STALE_WORKS=${BAK_STALE_WORKS:-129600}          # 36h
+LIMIT_UP=${BAK_LIMIT_UPLOAD:-2048}              # KiB/s, applies to push/remote ops
+LIMIT_DOWN=${BAK_LIMIT_DOWNLOAD:-0}
+PUSH_RETRIES=${BAK_PUSH_RETRIES:-3}
+PUSH_BACKOFF=${BAK_PUSH_BACKOFF:-30}
+PUSH_ALERT_HOURS=${BAK_PUSH_ALERT_HOURS:-24}
+PUSH_TIMEOUT=${BAK_PUSH_TIMEOUT:-21600}
+CONNECT_TIMEOUT=${BAK_CONNECT_TIMEOUT:-5}
+REMOTE_REPO=
+
+TMPDIRS=()
+cleanup() { if [ "${#TMPDIRS[@]}" -gt 0 ]; then rm -rf "${TMPDIRS[@]}"; fi; }
+trap cleanup EXIT
+
+say()  { printf '%s\n' "$*"; }
+warn() { printf 'warn: %s\n' "$*" >&2; }
+NOTIFY_TAG=
+die()  { printf 'error: %s\n' "$*" >&2; [ -z "$NOTIFY_TAG" ] || notify_fail "$NOTIFY_TAG"; exit 1; }
+
+notify_fail() {
+  command -v notify-send >/dev/null 2>&1 || return 0
+  notify-send -u critical "bak: $1 failed" "see: bak status or journalctl --user -u bak-$1" >/dev/null 2>&1 || true
+}
+
+excludes_file() {
+  local f
+  for f in "${BAK_EXCLUDES:-}" "$HOME/.config/backup/excludes.txt" "$DOTFILES/restic/.config/backup/excludes.txt"; do
+    [ -n "$f" ] && [ -r "$f" ] && { printf '%s' "$f"; return 0; }
+  done
+  die "excludes file not found (stow the restic package or set BAK_EXCLUDES)"
+}
+
+tok() { # tok name -> value (no trailing newline), empty if missing
+  local n=$1 p
+  for p in "$TOKENS_DIR/.$n" "$TOKENS_DIR/$n"; do
+    [ -r "$p" ] && { tr -d '\n' <"$p"; return 0; }
+  done
+  return 0
+}
+
+stamp() { cat "$STATE_DIR/$1" 2>/dev/null || true; }   # epoch stamp or empty
+now()   { date +%s; }
+ago()   { local s=$(( $(now) - $1 )); if [ "$s" -ge 7200 ]; then printf '%sh' $((s/3600)); elif [ "$s" -ge 120 ]; then printf '%sm' $((s/60)); else printf '%ss' "$s"; fi; }
+
+# ---------- environment ----------
+
+# State holds private data (claude-mem copies, the local repo): refuse any location inside a git work tree.
+git_tree_of() { # path -> prints the work-tree root when path is inside one (also inside a .git dir)
+  local p=$1 top
+  command -v git >/dev/null 2>&1 || return 1
+  while [ ! -e "$p" ] && [ "$p" != / ] && [ "$p" != . ]; do p=$(dirname "$p"); done
+  p=$(readlink -f -- "$p"); [ -d "$p" ] || p=$(dirname "$p")
+  if [ "$(git -c safe.directory='*' -C "$p" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] ||
+     [ "$(git -c safe.directory='*' -C "$p" rev-parse --is-inside-git-dir 2>/dev/null)" = true ]; then
+    top=$(git -c safe.directory='*' -C "$p" rev-parse --show-toplevel 2>/dev/null || dirname "$(git -c safe.directory='*' -C "$p" rev-parse --absolute-git-dir 2>/dev/null)")
+    printf '%s' "$top"; return 0
+  fi
+  return 1
+}
+
+guard_one() { # label path
+  local top
+  if top=$(git_tree_of "$2"); then
+    die "$1 ($2) is inside the git work tree $top. Backup state contains private data and must never live in a repository; set BAK_STATE_DIR / BAK_LOCAL_REPO to a path outside any repo."
+  fi
+}
+
+guard_state_paths() { guard_one STATE_DIR "$STATE_DIR"; guard_one STAGING "$STAGING"; guard_one LOCAL_REPO "$LOCAL_REPO"; }
+
+setup_password() {
+  guard_state_paths
+  command -v restic >/dev/null 2>&1 || die "restic not installed"
+  if [ -z "${RESTIC_PASSWORD:-}" ] && [ -z "${RESTIC_PASSWORD_FILE:-}" ]; then
+    [ -r "$TOKENS_DIR/.restic_password" ] || die "missing $TOKENS_DIR/.restic_password (token-set restic_password)"
+    export RESTIC_PASSWORD_FILE=$TOKENS_DIR/.restic_password
+  fi
+  # one password for both repos (restic copy reads the source with the FROM_* variants)
+  [ -z "${RESTIC_PASSWORD_FILE:-}" ] || export RESTIC_FROM_PASSWORD_FILE=$RESTIC_PASSWORD_FILE
+  [ -z "${RESTIC_PASSWORD:-}" ] || export RESTIC_FROM_PASSWORD=$RESTIC_PASSWORD
+  mkdir -p "$STATE_DIR"
+}
+
+use_local() { export RESTIC_REPOSITORY=$LOCAL_REPO; }
+
+remote_cfg() { # sets REMOTE_REPO (+ S3 credentials); returns 1 when no remote is configured
+  REMOTE_REPO=${BAK_REPOSITORY:-$(tok restic_repository)}
+  [ -n "$REMOTE_REPO" ] || return 1
+  case $REMOTE_REPO in
+    s3:*)
+      [ -n "${AWS_ACCESS_KEY_ID:-}" ] || { local k; k=$(tok r2_access_key_id); [ -z "$k" ] || export AWS_ACCESS_KEY_ID=$k; }
+      [ -n "${AWS_SECRET_ACCESS_KEY:-}" ] || { local s; s=$(tok r2_secret_access_key); [ -z "$s" ] || export AWS_SECRET_ACCESS_KEY=$s; }
+      export AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-auto}
+      ;;
+  esac
+  return 0
+}
+
+use_remote() { remote_cfg || return 1; export RESTIC_REPOSITORY=$REMOTE_REPO; }
+
+remote_online() { # cheap TCP probe; non-network repos (path, rclone:) are assumed reachable
+  local u=$REMOTE_REPO scheme=https hp host port
+  case $u in
+    s3:*|rest:*) u=${u#*:} ;;
+    *) return 0 ;;
+  esac
+  case $u in
+    http://*)  scheme=http;  u=${u#http://} ;;
+    https://*) scheme=https; u=${u#https://} ;;
+  esac
+  hp=${u%%/*}; host=${hp%%:*}
+  if [ "$hp" != "$host" ]; then port=${hp##*:}; else port=443; [ "$scheme" = http ] && port=80; fi
+  timeout "$CONNECT_TIMEOUT" bash -c ": </dev/tcp/$host/$port" 2>/dev/null
+}
+
+lim_args() { # prints restic rate-limit flags
+  [ "$LIMIT_UP" = 0 ] || printf '%s\n' --limit-upload "$LIMIT_UP"
+  [ "$LIMIT_DOWN" = 0 ] || printf '%s\n' --limit-download "$LIMIT_DOWN"
+}
+
+ensure_local() { # create the local repo on first use; never touches the network
+  use_local
+  local out
+  if ! restic cat config >/dev/null 2>&1; then
+    mkdir -p "$LOCAL_REPO"
+    if ! out=$(restic init 2>&1); then printf '%s\n' "$out" | tail -n 3 >&2; die "cannot open or create local repository $LOCAL_REPO"; fi
+    say "created local repository $LOCAL_REPO"
+  fi
+  restic unlock >/dev/null 2>&1 || true   # removes only stale locks (dead pid / >30min), e.g. left by kill -9
+}
+
+local_ready() {
+  use_local
+  restic cat config >/dev/null 2>&1 || die "no local repository at $LOCAL_REPO — run: bak run (or bak init)"
+  restic unlock >/dev/null 2>&1 || true
+}
+
+local_ids() { # [tag] -> full snapshot ids in the local repo
+  use_local
+  restic snapshots ${1:+--tag "$1"} --json 2>/dev/null | grep -oE '"id":"[0-9a-f]{64}"' | cut -d'"' -f4 || true
+}
+
+unpushed_ids() { # [tag]
+  touch "$STATE_DIR/pushed.ids"
+  local_ids "${1:-}" | grep -vxFf "$STATE_DIR/pushed.ids" || true
+}
+
+# ---------- discovery ----------
+
+find_notes_dirs() { # NUL-separated list of every .notes directory
+  find "$NOTES_ROOT" -xdev -maxdepth 8 \
+    \( -name node_modules -o -name .git -o -name .venv -o -name venv -o -name vendor -o -name target \
+       -o -name .next -o -name .open-next -o -name dist -o -name build -o -name __pycache__ \
+       -o -path "$HOME/.cache" -o -path "$HOME/.local" -o -path "$HOME/.cargo" -o -path "$HOME/.rustup" \
+       -o -path "$HOME/.npm" -o -path "$HOME/go" -o -path "$HOME/.steam" -o -path "$HOME/.mozilla" \
+       -o -path "$HOME/.codex" -o -path "$HOME/.hermes" -o -path "$HOME/.claude" -o -path "$HOME/.claude-mem" \
+       -o -path "$HOME/.cursor" -o -path "$HOME/.config" -o -path "$STATE_DIR" \) -prune \
+    -o -type d -name .notes -print0 -prune 2>/dev/null
+}
+
+# ---------- claude-mem staging (SQLite-safe) ----------
+
+sqlite_tables_counts() { # db -> "table<TAB>count" lines
+  local db=$1 t
+  sqlite3 -readonly "$db" "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name;" |
+    while IFS= read -r t; do
+      printf '%s\t%s\n' "$t" "$(sqlite3 -readonly "$db" "SELECT count(*) FROM \"$t\";" 2>/dev/null || echo '?')"
+    done
+}
+
+stage_claude_mem() {
+  command -v sqlite3 >/dev/null 2>&1 || die "sqlite3 required (claude-mem is a live SQLite DB; raw copy could be torn)"
+  local new=$STAGING.new db rel dest res
+  rm -rf "$new"; mkdir -p "$new/meta" "$new/claude-mem"
+  printf '%s\n' "$HOME" >"$new/meta/home"
+  date -u +%FT%TZ >"$new/meta/staged_at"
+  if [ -d "$CLAUDE_MEM_DIR" ]; then
+    for db in "$CLAUDE_MEM_DIR"/*.db "$CLAUDE_MEM_DIR"/chroma/chroma.sqlite3; do
+      [ -f "$db" ] || continue
+      rel=${db#"$CLAUDE_MEM_DIR"/}; dest=$new/claude-mem/$rel
+      mkdir -p "$(dirname "$dest")"
+      sqlite3 -readonly "$db" ".timeout 30000" ".backup '$dest'" || die "sqlite .backup failed: $rel"
+      res=$(sqlite3 -readonly "$dest" "PRAGMA integrity_check;" | head -n1)
+      [ "$res" = ok ] || die "staged copy of $rel failed integrity_check: $res"
+      say "staged $rel ($(du -h "$dest" | cut -f1), integrity ok)"
+    done
+    if [ -f "$new/claude-mem/claude-mem.db" ]; then sqlite_tables_counts "$new/claude-mem/claude-mem.db" >"$new/meta/rowcounts.tsv"; fi
+    if [ -f "$CLAUDE_MEM_DIR/settings.json" ]; then cp -p "$CLAUDE_MEM_DIR/settings.json" "$new/claude-mem/settings.json"; fi
+    if [ -d "$CLAUDE_MEM_DIR/corpora" ]; then cp -a "$CLAUDE_MEM_DIR/corpora" "$new/claude-mem/corpora"; fi
+  else
+    warn "no claude-mem dir at $CLAUDE_MEM_DIR (skipped)"
+  fi
+  rm -rf "$STAGING"; mv "$new" "$STAGING"
+}
+
+# ---------- stage 1: local backup ----------
+
+backup_tag() { # tag dry-run(0/1)  — runs against the LOCAL repo only
+  local tag=$1 dry=$2 list rc=0 p n=0
+  use_local
+  local -a args=(backup --host "$BAK_HOST" --tag "$tag" --exclude-file "$(excludes_file)" --exclude-caches --retry-lock 10m)
+  [ "$dry" = 1 ] && args+=(--dry-run -vv)
+  case $tag in
+    learnings)
+      stage_claude_mem
+      list=$(mktemp "$STATE_DIR/list.XXXXXX")
+      { find_notes_dirs; for p in $LEARN_PATHS "$STAGING"; do [ -e "$p" ] && printf '%s\0' "$p"; done; } >"$list"
+      n=$(tr -cd '\0' <"$list" | wc -c)
+      say "learnings: $n root paths ($(find_notes_dirs | tr -cd '\0' | wc -c) .notes dirs)"
+      restic "${args[@]}" --files-from-raw "$list" || rc=$?
+      rm -f "$list"
+      if [ "$dry" = 0 ] && [ "$rc" -eq 0 ]; then
+        # Guard: excludes (e.g. a .cache component in the state path) must never silently drop the DB copies.
+        if ! restic ls latest --tag learnings --host "$BAK_HOST" "$STAGING/meta/home" 2>/dev/null | grep -q 'meta/home$'; then
+          warn "learnings snapshot is MISSING the staged claude-mem copies ($STAGING) — an exclude pattern matched the state dir"
+          rc=1
+        fi
+      fi
+      ;;
+    works)
+      local -a roots=()
+      for p in $WORKS_ROOTS; do [ -d "$p" ] && roots+=("$p"); done
+      [ "${#roots[@]}" -gt 0 ] || die "no works roots exist"
+      restic "${args[@]}" "${roots[@]}" || rc=$?
+      ;;
+    *) die "unknown tag: $tag" ;;
+  esac
+  if [ "$rc" -eq 3 ]; then
+    warn "$tag: snapshot created but some files could not be read (files changing during backup)"
+    rc=0
+  fi
+  return "$rc"
+}
+
+cmd_run() {
+  local which=learnings dry=0 a
+  for a in "$@"; do
+    case $a in
+      --dry-run) dry=1 ;;
+      learnings|works|all) which=$a ;;
+      *) die "run: unknown arg $a" ;;
+    esac
+  done
+  [ "$dry" = 1 ] || NOTIFY_TAG=$which   # unattended runs: any die() raises a desktop alert
+  setup_password; ensure_local
+  local -a tags=("$which"); [ "$which" = all ] && tags=(learnings works)
+  local t rc
+  for t in "${tags[@]}"; do
+    if command -v flock >/dev/null 2>&1 && [ "$dry" = 0 ]; then
+      exec 9>"$STATE_DIR/lock-$t"
+      flock -n 9 || { say "$t: another run in progress, skipping"; continue; }
+    fi
+    rc=0; backup_tag "$t" "$dry" || rc=$?
+    if [ "$dry" = 0 ]; then
+      printf '%s\n' "$rc" >"$STATE_DIR/last-$t.rc"; now >"$STATE_DIR/last-$t.ts"
+      [ "$rc" -ne 0 ] && notify_fail "$t"
+    fi
+    [ "$rc" -eq 0 ] || return "$rc"
+  done
+}
+
+# ---------- init ----------
+
+init_remote() { # remote reachable assumed; creates it (copying chunker params) when it does not exist yet
+  local out
+  if out=$(RESTIC_REPOSITORY=$REMOTE_REPO restic cat config 2>&1 >/dev/null); then return 0; fi
+  if printf '%s' "$out" | grep -qiE 'Is there a repository|unable to open config file|does not exist|NoSuchBucket|not found'; then
+    say "initialising remote repository"
+    RESTIC_REPOSITORY=$REMOTE_REPO RESTIC_FROM_REPOSITORY=$LOCAL_REPO restic init --copy-chunker-params >/dev/null ||
+      { warn "remote init failed"; return 1; }
+    return 0
+  fi
+  printf '%s\n' "$out" | tail -n 2 >&2
+  return 1
+}
+
+cmd_init() {
+  setup_password; ensure_local
+  say "local repository: $LOCAL_REPO"
+  if remote_cfg; then
+    if remote_online; then init_remote && say "remote repository ready" || warn "remote not ready (check credentials)"
+    else say "remote not reachable now; bak push will initialise it when online"; fi
+  else
+    say "no remote configured (local-only until token restic_repository is set)"
+  fi
+}
+
+# ---------- stage 2: push (local -> remote) ----------
+
+mark_pushed() { { cat "$STATE_DIR/pushed.ids" 2>/dev/null || true; local_ids "$1"; } | sort -u >"$STATE_DIR/pushed.ids.new"; mv "$STATE_DIR/pushed.ids.new" "$STATE_DIR/pushed.ids"; }
+
+push_alert_check() {
+  local unp base age last
+  unp=$(unpushed_ids | wc -l)
+  [ "$unp" -gt 0 ] || return 0
+  base=$(stamp last-push.ts); [ -n "$base" ] || base=$(stamp push-first-attempt.ts); [ -n "$base" ] || base=$(now)
+  age=$(( $(now) - base ))
+  if [ "$age" -ge $((PUSH_ALERT_HOURS * 3600)) ]; then
+    last=$(stamp push-alert.ts); [ -n "$last" ] || last=0
+    if [ $(( $(now) - last )) -ge 21600 ]; then
+      command -v notify-send >/dev/null 2>&1 &&
+        notify-send -u critical "bak: not pushed for $((age/3600))h" "$unp local snapshot(s) are not in R2 yet. Local backups are fine. See: bak status" >/dev/null 2>&1 || true
+      now >"$STATE_DIR/push-alert.ts"
+    fi
+  fi
+}
+
+push_tag() { # tag -> 0 ok, 1 failed (online but copy failed), 2 went offline
+  local tag=$1 attempt=1 delay=$PUSH_BACKOFF rc
+  local -a lim; mapfile -t lim < <(lim_args)
+  while :; do
+    rc=0
+    RESTIC_REPOSITORY=$REMOTE_REPO RESTIC_FROM_REPOSITORY=$LOCAL_REPO \
+      timeout --foreground "$PUSH_TIMEOUT" restic copy --tag "$tag" --retry-lock 5m "${lim[@]}" || rc=$?
+    [ "$rc" -eq 0 ] && return 0
+    remote_online || { warn "push $tag: network went away (will resume on the next run)"; return 2; }
+    [ "$attempt" -lt "$PUSH_RETRIES" ] || { warn "push $tag: failed after $attempt attempts (rc=$rc)"; return 1; }
+    warn "push $tag: attempt $attempt failed (rc=$rc); retrying in ${delay}s"
+    sleep "$delay"; delay=$((delay * 2)); attempt=$((attempt + 1))
+  done
+}
+
+cmd_push() {
+  setup_password
+  [ -d "$LOCAL_REPO" ] || { say "push: no local repository yet, nothing to push"; return 0; }
+  remote_cfg || { say "push: no remote configured"; return 0; }
+  command -v flock >/dev/null 2>&1 || die "flock required"
+  exec 8>"$STATE_DIR/lock-remote"
+  flock -n 8 || { say "push: another push/maintenance is running"; return 0; }
+  [ -n "$(stamp push-first-attempt.ts)" ] || now >"$STATE_DIR/push-first-attempt.ts"
+  now >"$STATE_DIR/push-last-attempt.ts"
+  if ! remote_online; then
+    say "push: offline, will retry"
+    push_alert_check; return 0
+  fi
+  if ! init_remote; then push_alert_check; warn "push: remote repository not usable"; return 1; fi
+  RESTIC_REPOSITORY=$REMOTE_REPO restic unlock >/dev/null 2>&1 || true   # drops only stale locks (e.g. after kill -9)
+  RESTIC_REPOSITORY=$LOCAL_REPO restic unlock >/dev/null 2>&1 || true
+  local t rc=0 r
+  for t in learnings works; do   # small and precious first
+    r=0; push_tag "$t" || r=$?
+    case $r in
+      0) mark_pushed "$t" ;;
+      2) push_alert_check; return 0 ;;
+      *) rc=1 ;;
+    esac
+  done
+  if [ "$rc" -eq 0 ]; then
+    now >"$STATE_DIR/last-push.ts"; rm -f "$STATE_DIR/push-alert.ts"
+    say "push: ok"
+  fi
+  push_alert_check
+  return "$rc"
+}
+
+# ---------- maintenance / retention ----------
+
+KEEP=(--keep-hourly 24 --keep-daily 14 --keep-weekly 8 --keep-monthly 24)
+
+cmd_forget() {
+  local dry=() remote=0 a
+  for a in "$@"; do case $a in --dry-run) dry=(--dry-run) ;; --remote) remote=1 ;; esac; done
+  setup_password
+  if [ "$remote" = 1 ]; then
+    use_remote || die "no remote configured"; remote_online || die "remote unreachable"
+    # forget only drops snapshot files (tiny, hot); packs are reclaimed by the monthly prune
+    restic forget --group-by host,tags "${KEEP[@]}" "${dry[@]}" $(lim_args)
+  else
+    local_ready
+    restic forget --group-by host,tags "${KEEP[@]}" "${dry[@]}" $([ "${#dry[@]}" -eq 0 ] && echo --prune)
+  fi
+}
+
+cmd_check() {
+  local remote=0 quick=0 a
+  for a in "$@"; do case $a in --remote) remote=1 ;; --quick) quick=1 ;; esac; done
+  setup_password
+  if [ "$remote" = 1 ]; then
+    use_remote || die "no remote configured"; remote_online || die "remote unreachable"
+    restic check $(lim_args)   # structure only: data reads on Infrequent Access cost $0.01/GB
+  else
+    local_ready
+    if [ "$quick" = 1 ]; then restic check; else restic check --read-data-subset="$CHECK_SUBSET"; fi
+  fi
+}
+
+due() { # stamp-file days -> 0 when the stamp is missing or older than <days>
+  local t; t=$(stamp "$1"); [ -z "$t" ] || [ $(( $(now) - t )) -ge $(( $2 * 86400 )) ]
+}
+
+cmd_maintenance() {
+  local rc=0
+  NOTIFY_TAG=maintenance
+  setup_password
+  say "== local: forget + prune + check"
+  (cmd_forget) || rc=$?
+  (cmd_check) || rc=$?
+  if remote_cfg && remote_online; then
+    exec 8>"$STATE_DIR/lock-remote"
+    if flock -n 8; then
+      RESTIC_REPOSITORY=$REMOTE_REPO restic unlock >/dev/null 2>&1 || true
+      say "== remote: forget (no prune), check structure"
+      (cmd_forget --remote) || rc=$?
+      (cmd_check --remote) || rc=$?
+      if due last-remote-prune.ts "${BAK_REMOTE_PRUNE_DAYS:-30}"; then
+        say "== remote: monthly prune (bounded repack so cold packs are not rewritten needlessly)"
+        if (use_remote; restic prune --max-unused "${BAK_REMOTE_MAX_UNUSED:-25%}" --max-repack-size "${BAK_REMOTE_MAX_REPACK:-1G}" $(lim_args)); then
+          now >"$STATE_DIR/last-remote-prune.ts"
+        else rc=1; fi
+        say "== remote: monthly 5% data check (reads cold packs: ~\$0.01/GB)"
+        (use_remote; restic check --read-data-subset=5% $(lim_args)) || rc=1
+      fi
+    else
+      say "remote maintenance skipped: a push is running"
+    fi
+  else
+    say "remote maintenance skipped (offline or not configured)"
+  fi
+  (cmd_copy) || rc=$?
+  [ "$rc" -eq 0 ] || notify_fail maintenance
+  return "$rc"
+}
+
+cmd_copy() { # optional second remote (e.g. Google Drive through rclone)
+  setup_password; local_ready
+  local r2=${BAK_REPOSITORY2:-$(tok restic_repository2)}
+  [ -n "$r2" ] || { say "no second repository configured (BAK_REPOSITORY2 / token restic_repository2)"; return 0; }
+  if ! RESTIC_REPOSITORY=$r2 restic cat config >/dev/null 2>&1; then
+    RESTIC_REPOSITORY=$r2 RESTIC_FROM_REPOSITORY=$LOCAL_REPO restic init --copy-chunker-params >/dev/null || die "second repo init failed"
+  fi
+  RESTIC_REPOSITORY=$r2 RESTIC_FROM_REPOSITORY=$LOCAL_REPO restic copy $(lim_args)
+}
+
+cmd_snapshots() {
+  local remote=0 a; local -a rest=()
+  for a in "$@"; do if [ "$a" = --remote ]; then remote=1; else rest+=("$a"); fi; done
+  setup_password
+  if [ "$remote" = 1 ]; then use_remote || die "no remote configured"; else local_ready; fi
+  restic snapshots --compact "${rest[@]}"
+}
+
+# ---------- status ----------
+
+latest_info() { # tag -> "epoch<TAB>short_id" or empty (local repo)
+  local json t id
+  json=$(restic snapshots --tag "$1" --latest 1 --json 2>/dev/null || true)
+  t=$(printf '%s' "$json" | sed -n 's/.*"time":"\([^"]*\)".*/\1/p' | head -n1)
+  id=$(printf '%s' "$json" | sed -n 's/.*"short_id":"\([^"]*\)".*/\1/p' | head -n1)
+  if [ -n "$t" ]; then printf '%s\t%s\n' "$(date -d "$t" +%s 2>/dev/null || echo 0)" "$id"; fi
+  return 0
+}
+
+adopt_status_line() { # tag
+  local f=$STATE_DIR/adopt-$1.status st pid
+  [ -r "$f" ] || return 0
+  st=$(sed -n 's/^state=//p' "$f"); pid=$(sed -n 's/^pid=//p' "$f")
+  case $st in
+    running|starting)
+      if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then st="interrupted (re-run: bak adopt $1 --background)"; fi ;;
+  esac
+  say "  restore $1: $st  (log: $STATE_DIR/adopt-$1.log)"
+}
+
+cmd_status() {
+  setup_password
+  local stale=0 tag info ep id age lim n
+  say "local repository: $LOCAL_REPO"
+  if [ -d "$LOCAL_REPO" ] && (use_local; restic cat config >/dev/null 2>&1); then
+    use_local
+    for tag in learnings works; do
+      lim=$STALE_LEARNINGS; [ "$tag" = works ] && lim=$STALE_WORKS
+      info=$(latest_info "$tag")
+      if [ -z "$info" ]; then say "  $tag: NO SNAPSHOT"; stale=1; continue; fi
+      ep=${info%%$'\t'*}; id=${info#*$'\t'}; age=$(( $(now) - ep ))
+      n=$(unpushed_ids "$tag" | wc -l)
+      if [ "$age" -gt "$lim" ]; then say "  $tag: $id, $(ago "$ep") ago  STALE (limit $((lim/3600))h); not yet pushed: $n"; stale=1
+      else say "  $tag: $id, $(ago "$ep") ago  ok; not yet pushed: $n"; fi
+    done
+  else
+    say "  (no local repository yet — bak run creates it)"; stale=1
+  fi
+  if remote_cfg; then
+    local lp; lp=$(stamp last-push.ts)
+    say "remote: $(printf '%s' "$REMOTE_REPO" | sed -E 's#(//)[^@/]*@#\1#')"
+    if [ -n "$lp" ]; then say "  last successful push: $(ago "$lp") ago"; else say "  last successful push: never"; fi
+    local la; la=$(stamp push-last-attempt.ts); [ -z "$la" ] || say "  last attempt: $(ago "$la") ago"
+    local unp; unp=$(unpushed_ids | wc -l)
+    if [ "$unp" -gt 0 ]; then
+      local base; base=${lp:-$(stamp push-first-attempt.ts)}
+      if [ -n "$base" ] && [ $(( $(now) - base )) -ge $((PUSH_ALERT_HOURS * 3600)) ]; then say "  ALERT: $unp snapshot(s) unpushed for over ${PUSH_ALERT_HOURS}h"; stale=1; fi
+    fi
+  else
+    say "remote: not configured (local-only)"
+  fi
+  adopt_status_line learnings; adopt_status_line works
+  say "work not safely in git:"
+  local r gitdir seen=0 rem dirty unp2 p
+  while IFS= read -r -d '' gitdir; do
+    r=${gitdir%/.git}
+    rem=$(git -C "$r" remote get-url origin 2>/dev/null || true)
+    dirty=$(git -C "$r" status --porcelain 2>/dev/null | wc -l)
+    unp2=$(git -C "$r" log --oneline --branches --not --remotes 2>/dev/null | wc -l)
+    if [ -z "$rem" ] || [ "$dirty" -gt 0 ] || [ "$unp2" -gt 0 ]; then
+      seen=1; printf '  %-60s %s dirty, %s unpushed%s\n' "${r/#$HOME/~}" "$dirty" "$unp2" "$([ -z "$rem" ] && echo ', NO REMOTE')"
+    fi
+  done < <(for p in $WORKS_ROOTS; do [ -d "$p" ] && find "$p" -maxdepth 5 \( -name node_modules -o -name vendor -o -name target -o -name python_modules \) -prune -o -type d -name .git -print0 2>/dev/null; done)
+  [ "$seen" = 0 ] && say "  (none)"
+  say "  (covered by the 'works' backup either way; this is about git history)"
+  return "$stale"
+}
+
+# ---------- restore / adopt / drill ----------
+
+guard_target() {
+  local t
+  t=$(readlink -f -- "$1")
+  case $t in
+    /|"$HOME"|"$(readlink -f -- "$HOME")") [ "${BAK_ALLOW_INPLACE:-}" = 1 ] || die "refusing to restore into $t (set BAK_ALLOW_INPLACE=1 to override)" ;;
+  esac
+}
+
+pick_source() { # tag -> RESTIC_REPOSITORY = local when it has the tag, else remote
+  local tag=$1
+  case ${BAK_SOURCE:-auto} in
+    local) use_local; say "source: local"; return 0 ;;
+    remote) use_remote || die "no remote configured"; say "source: remote"; return 0 ;;
+  esac
+  if [ -d "$LOCAL_REPO" ]; then
+    use_local
+    if [ -n "$(local_ids "$tag" | head -n1)" ]; then say "source: local"; return 0; fi
+  fi
+  use_remote || die "no local snapshots for '$tag' and no remote configured"
+  remote_online || die "no local snapshots for '$tag' and the remote is unreachable"
+  say "source: remote"
+}
+
+cmd_restore() {
+  [ $# -ge 2 ] || die "usage: bak restore <learnings|works> <dir> [snapshot]"
+  local tag=$1 dir=$2 snap=${3:-latest}
+  guard_target "$dir"; mkdir -p "$dir"
+  setup_password; pick_source "$tag"
+  local -a f=(--tag "$tag"); [ -n "${BAK_RESTORE_HOST:-}" ] && f+=(--host "$BAK_RESTORE_HOST")
+  if [ "$snap" = latest ]; then
+    restic restore latest "${f[@]}" --target "$dir"
+  else
+    restic restore "$snap" --target "$dir"
+  fi
+}
+
+adopt_once() { # one restore+merge attempt; run in a subshell (die only ends the attempt)
+  local tag=$1 tmp old marker c stg
+  tmp=$(mktemp -d "$STATE_DIR/adopt.XXXXXX"); TMPDIRS+=("$tmp"); trap cleanup EXIT   # subshell: traps are not inherited
+  pick_source "$tag"
+  local -a f=(--tag "$tag"); [ -n "${BAK_RESTORE_HOST:-}" ] && f+=(--host "$BAK_RESTORE_HOST")
+  restic restore latest "${f[@]}" --target "$tmp" || die "restore failed"
+  marker=$(find "$tmp" -maxdepth 12 -type f -path '*/staging/meta/home' -print -quit)   # any BAK_STATE_DIR
+  if [ -n "$marker" ]; then old=$(head -n1 "$marker")
+  elif [ -n "${BAK_OLD_HOME:-}" ]; then old=$BAK_OLD_HOME
+  else
+    c=$(find "$tmp/home" -mindepth 1 -maxdepth 1 -type d 2>/dev/null || true)
+    if [ -z "$c" ] || [ "$(printf '%s\n' "$c" | wc -l)" -ne 1 ]; then die "cannot tell original HOME; set BAK_OLD_HOME"; fi
+    old=${c#"$tmp"}
+  fi
+  [ -d "$tmp$old" ] || die "restored tree has no $old"
+  if [ -n "$marker" ]; then stg=${marker%/meta/home}; mv "$stg" "$tmp/_staging"; fi
+  mkdir -p "$HOME"
+  (cd "$tmp$old" && tar -cf - --exclude=./.local/state .) | (cd "$HOME" && tar -xf - --skip-old-files) || die "merge failed"
+  say "adopted $tag into $HOME (existing files kept)"
+  if [ -d "$tmp/_staging/claude-mem" ]; then
+    local src rel n=0 ts suf
+    while IFS= read -r -d '' src; do
+      rel=${src#"$tmp/_staging/claude-mem/"}
+      if [ -e "$CLAUDE_MEM_DIR/$rel" ] && [ "${BAK_ADOPT_REPLACE_CLAUDE_MEM:-}" = 1 ]; then
+        # a fresh machine's worker already created an empty DB: move it aside, never delete
+        ts=$(now)
+        for suf in "" -wal -shm; do
+          if [ -e "$CLAUDE_MEM_DIR/$rel$suf" ]; then mv "$CLAUDE_MEM_DIR/$rel$suf" "$CLAUDE_MEM_DIR/$rel$suf.pre-adopt.$ts"; fi
+        done
+      fi
+      if [ ! -e "$CLAUDE_MEM_DIR/$rel" ]; then
+        mkdir -p "$(dirname "$CLAUDE_MEM_DIR/$rel")"; cp -p "$src" "$CLAUDE_MEM_DIR/$rel"; n=$((n+1))
+      fi
+    done < <(find "$tmp/_staging/claude-mem" -type f -print0)
+    say "claude-mem: restored $n file(s) into $CLAUDE_MEM_DIR (existing kept). Restart the worker."
+  fi
+}
+
+write_status() { # file k=v...
+  local f=$1; shift; printf '%s\n' "$@" >"$f.new"; mv "$f.new" "$f"
+}
+
+cmd_adopt() {
+  local tag=learnings bg=0 child=0 a
+  for a in "$@"; do
+    case $a in
+      --background) bg=1 ;;
+      --child) child=1 ;;
+      learnings|works) tag=$a ;;
+      *) die "adopt: unknown arg $a" ;;
+    esac
+  done
+  setup_password
+  local st=$STATE_DIR/adopt-$tag.status log=$STATE_DIR/adopt-$tag.log
+  if [ "$bg" = 1 ]; then
+    if [ -r "$st" ] && grep -q '^state=\(running\|starting\)' "$st"; then
+      local op; op=$(sed -n 's/^pid=//p' "$st")
+      if [ -n "$op" ] && kill -0 "$op" 2>/dev/null; then say "adopt $tag already running (pid $op)"; return 0; fi
+    fi
+    write_status "$st" "state=starting" "started=$(now)" "log=$log"
+    local -a pre=(); command -v nice >/dev/null 2>&1 && pre+=(nice -n 19); command -v ionice >/dev/null 2>&1 && pre+=(ionice -c 3)
+    setsid -f "${pre[@]}" "$(readlink -f "$0")" adopt "$tag" --child >>"$log" 2>&1 </dev/null
+    say "adopt $tag is running in the background (log: $log; progress: bak status)"
+    return 0
+  fi
+  if [ "$child" = 1 ]; then
+    exec 7>"$STATE_DIR/lock-adopt-$tag"; flock -n 7 || exit 0
+    write_status "$st" "state=running" "pid=$$" "started=$(now)" "log=$log"
+    local attempt=1 delay=30 rc
+    while :; do
+      set +e; ( set -e; adopt_once "$tag" ); rc=$?; set -e
+      [ "$rc" -eq 0 ] && break
+      if [ "$attempt" -ge "${BAK_ADOPT_RETRIES:-5}" ]; then
+        write_status "$st" "state=failed (rc=$rc after $attempt attempts; re-run: bak adopt $tag --background)" "finished=$(now)" "log=$log"
+        exit 1
+      fi
+      warn "adopt $tag attempt $attempt failed; retry in ${delay}s"
+      sleep "$delay"; delay=$((delay * 2)); attempt=$((attempt + 1))
+    done
+    write_status "$st" "state=done" "finished=$(now)" "log=$log"
+    return 0
+  fi
+  adopt_once_fg() { ( set -e; adopt_once "$tag" ); }
+  adopt_once_fg
+}
+
+cmd_drill() {
+  setup_password; local_ready
+  local tmp fail=0 d n db res
+  tmp=$(mktemp -d "$STATE_DIR/drill.XXXXXX"); TMPDIRS+=("$tmp")
+  restic restore latest --tag learnings --host "$BAK_HOST" --target "$tmp" >/dev/null || die "restore failed"
+  say "== .notes dirs: live vs restored"
+  while IFS= read -r -d '' d; do
+    if [ ! -d "$tmp$d" ]; then say "  MISSING in snapshot: $d"; fail=1; continue; fi
+    n=$( { diff -rq "$d" "$tmp$d" 2>&1 || true; } | wc -l )   # diff exits 1 on differences; must not trip pipefail
+    say "  $([ "$n" = 0 ] && echo identical || echo "$n differing (changed since snapshot)")  ${d/#$HOME/~}"
+  done < <(find_notes_dirs)
+  say "== claude-mem"
+  db=$tmp$STAGING/claude-mem/claude-mem.db
+  if [ -f "$db" ]; then
+    res=$(sqlite3 -readonly "$db" "PRAGMA integrity_check;" | head -n1)
+    say "  integrity_check: $res"; [ "$res" = ok ] || fail=1
+    if sqlite_tables_counts "$db" | diff -q - "$tmp$STAGING/meta/rowcounts.tsv" >/dev/null; then say "  row counts match staging record ($(wc -l <"$tmp$STAGING/meta/rowcounts.tsv") tables)"
+    else say "  ROW COUNT MISMATCH vs staging record"; fail=1; fi
+  else say "  claude-mem.db missing from snapshot"; fail=1; fi
+  say "$([ "$fail" = 0 ] && echo 'drill: PASS' || echo 'drill: FAIL')"
+  return "$fail"
+}
+
+# ---------- Cloudflare cold tier (nothing is executed without --apply) ----------
+
+cmd_r2_setup() {
+  local apply=0 bucket=${BAK_R2_BUCKET:-levantar-backup} prefix=${BAK_R2_PREFIX:-restic} days=${BAK_R2_IA_DAYS:-90} a
+  for a in "$@"; do [ "$a" = --apply ] && apply=1; done
+  local rule="restic-data-to-ia"
+  cat <<EOF
+bak r2-setup — $([ "$apply" = 1 ] && echo APPLY || echo 'DRY RUN (nothing is changed; add --apply to execute)')
+
+Plan (bucket: $bucket, repository prefix: $prefix/, cold after $days days):
+  1. wrangler r2 bucket create $bucket
+  2. wrangler r2 bucket lifecycle add $bucket $rule $prefix/data/ --ia-transition-days $days --force
+     -> only restic's data/ packs go cold. config, keys/, snapshots/, index/ and locks/ stay Standard,
+        because every restic run touches them (listing, locking, indexes).
+  3. Create an R2 API token in the dashboard (R2 > Manage API tokens), scoped to THIS bucket only with
+     Object Read & Write, then store it:
+        token-set r2_access_key_id ; token-set r2_secret_access_key
+  4. Point bak at the bucket (the account id is shown by: wrangler whoami):
+        token-set restic_repository     # s3:https://<ACCOUNT_ID>.r2.cloudflarestorage.com/$bucket/$prefix
+  5. bak init && bak push
+
+Equivalent over the S3 API (if you prefer aws-cli; same rule, one JSON document):
+  aws s3api put-bucket-lifecycle-configuration --bucket $bucket \\
+    --endpoint-url https://<ACCOUNT_ID>.r2.cloudflarestorage.com \\
+    --lifecycle-configuration '{"Rules":[{"ID":"$rule","Status":"Enabled","Filter":{"Prefix":"$prefix/data/"},
+      "Transitions":[{"Days":$days,"StorageClass":"STANDARD_IA"}]}]}'
+
+What Infrequent Access means for you (Cloudflare R2 pricing, check current rates):
+  - Data stays instantly readable and restic keeps working; there is no "restore from archive" step.
+  - 30-day minimum storage duration: deleting or overwriting an IA object early is billed for the remaining days.
+  - Data retrieval is billed (about \$0.01/GB) and IA storage is OUTSIDE the free tier (the 10 GB free tier is Standard only).
+  - So avoid reading cold packs needlessly. bak therefore: runs remote 'forget' weekly but 'prune' only every
+    ${BAK_REMOTE_PRUNE_DAYS:-30} days with --max-unused ${BAK_REMOTE_MAX_UNUSED:-25%} --max-repack-size ${BAK_REMOTE_MAX_REPACK:-1G}
+    (prune reads+rewrites packs it repacks); remote 'check' is structure-only weekly, with a 5% data read monthly.
+    Restoring a whole snapshot from R2 reads every pack it needs: roughly (restored GB) x \$0.01.
+    Local restores and local prune/check cost nothing, which is why the local repo is the primary read path.
+EOF
+  [ "$apply" = 1 ] || return 0
+  command -v wrangler >/dev/null 2>&1 || die "wrangler not found"
+  [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { local t; t=$(tok cf_itti); [ -z "$t" ] || export CLOUDFLARE_API_TOKEN=$t; }
+  [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || die "no Cloudflare token (token-set cf_itti)"
+  wrangler r2 bucket create "$bucket"
+  wrangler r2 bucket lifecycle add "$bucket" "$rule" "$prefix/data/" --ia-transition-days "$days" --force
+  say "done. Now create the bucket-scoped S3 token (step 3) and set restic_repository (step 4)."
+}
+
+main() {
+  local c=${1:-help}; shift || true
+  case $c in
+    init) cmd_init ;;
+    run) cmd_run "$@" ;;
+    push) cmd_push ;;
+    status) cmd_status ;;
+    snapshots) cmd_snapshots "$@" ;;
+    check) cmd_check "$@" ;;
+    forget) cmd_forget "$@" ;;
+    copy) cmd_copy ;;
+    maintenance) cmd_maintenance ;;
+    restore) cmd_restore "$@" ;;
+    adopt) cmd_adopt "$@" ;;
+    drill) cmd_drill ;;
+    r2-setup) cmd_r2_setup "$@" ;;
+    help|-h|--help) awk 'NR>1 && /^#/ {print; next} NR>1 {exit}' "$0" ;;
+    *) die "unknown command: $c (try: bak help)" ;;
+  esac
+}
+main "$@"

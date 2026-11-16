@@ -1,0 +1,13 @@
+[Unit]
+Description=bak: weekly forget/prune/check (remote prune only monthly, bounded)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/bak maintenance
+# Background work must never compete with the desktop.
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=20
+TimeoutStartSec=8h
+# SIGTERM first (restic stops cleanly, partial uploads are resumable), SIGKILL after this.
+TimeoutStopSec=60

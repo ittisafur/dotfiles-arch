@@ -1,0 +1,13 @@
+[Unit]
+Description=bak: push local snapshots to R2 (no-op when offline; upload rate limited by BAK_LIMIT_UPLOAD)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/bak push
+# Background work must never compete with the desktop.
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=20
+TimeoutStartSec=13h
+# SIGTERM first (restic stops cleanly, partial uploads are resumable), SIGKILL after this.
+TimeoutStopSec=60

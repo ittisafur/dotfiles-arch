@@ -1,0 +1,22 @@
+# restic --exclude-file for bak. Patterns without a slash match at any depth.
+# Dependency / build output only: source, .git and untracked files are kept.
+node_modules
+.venv
+venv
+vendor
+target
+.next
+.open-next
+dist
+build
+__pycache__
+python_modules
+.turbo
+.wrangler
+.cache
+.pnpm-store
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.gradle
+.tox

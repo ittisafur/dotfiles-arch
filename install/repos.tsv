@@ -1,0 +1,9 @@
+# path (relative to $HOME)	clone URL. Used by install/92-repos.sh. Repos with no remote are not listed (see: bak status).
+Works/AI_Test/AI-Hero-Project-Matt	git@github.com:IlyaGogin/AI-Hero-Project-Matt.git
+Works/HRH/home-reading-helper-backend	https://github.com/bennieking05/home-reading-helper-backend.git
+Works/HRH/home-reading-helper-frontend	https://github.com/bennieking05/home-reading-helper-frontend.git
+Works/LevantarLabs/neocortex	https://github.com/levantarlabs/neocortex.git
+Works/Sandbox/ai-sdk-v6-crash-course	https://github.com/ai-hero-dev/ai-sdk-v6-crash-course.git
+Works/website	https://github.com/ittisafur/website.git
+Projects/agent-skills	https://github.com/ittisafur/agent-skills.git
+Works/LevantarLabs/boot	https://github.com/levantarlabs/boot.git

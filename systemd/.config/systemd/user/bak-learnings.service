@@ -1,0 +1,13 @@
+[Unit]
+Description=bak: local backup of learnings (.notes, claude-mem, agent memory); never uses the network
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/bak run learnings
+# Background work must never compete with the desktop.
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=20
+TimeoutStartSec=2h
+# SIGTERM first (restic stops cleanly, partial uploads are resumable), SIGKILL after this.
+TimeoutStopSec=60

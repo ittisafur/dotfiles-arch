@@ -1,0 +1,11 @@
+[Unit]
+Description=bak: weekly maintenance
+
+[Timer]
+OnCalendar=Sun *-*-* 04:30:00
+RandomizedDelaySec=600
+Persistent=true
+Unit=bak-maintenance.service
+
+[Install]
+WantedBy=timers.target

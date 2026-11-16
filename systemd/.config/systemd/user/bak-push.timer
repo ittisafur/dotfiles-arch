@@ -1,0 +1,12 @@
+[Unit]
+Description=bak: push to R2 every 15 minutes (Persistent: catches up after sleep/offline)
+
+[Timer]
+OnCalendar=*:0/15
+OnStartupSec=3min
+RandomizedDelaySec=60
+Persistent=true
+Unit=bak-push.service
+
+[Install]
+WantedBy=timers.target

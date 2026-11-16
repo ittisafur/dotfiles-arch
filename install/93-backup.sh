@@ -1,0 +1,59 @@
+# shellcheck shell=sh
+# restic backups (bak), local-first: install tools, link units, init repos, enable timers.
+#   BACKUP_ADOPT=1      fresh machine: restore `learnings` now (small, synchronous) and `works` in the
+#                       BACKGROUND (detached, logged; progress in `bak status`) so main.sh never waits on a
+#                       multi-GB download. Existing files are never overwritten; an empty claude-mem DB is moved aside.
+#   BACKUP_NO_SYSTEMD=1 skip enabling timers (containers, WSL without a user manager)
+# Needs ~/.tokens/.restic_password. The remote (R2) is optional: without ~/.tokens/.restic_repository
+# the backups are local-only and `bak push` no-ops. Nothing here blocks on the network.
+
+_backup_configured() {
+  _td=${BAK_TOKENS_DIR:-$HOME/.tokens}
+  [ -r "$_td/.restic_password" ] || [ -n "${RESTIC_PASSWORD:-}${RESTIC_PASSWORD_FILE:-}" ]
+}
+
+install_backup() {
+  _repo_add restic
+  _repo_add sqlite
+  need_cmd restic
+  need_cmd sqlite3
+
+  # bin is already stowed by the dotfiles module; restic/systemd use --no-folding so
+  # `systemctl enable` symlinks never land inside the repo checkout.
+  # --no-folding: never turn ~/.local into a symlink to the repo (bak writes state under ~/.local/state)
+  stow --no-folding -d "$DOTFILES_ROOT" -t "$HOME" -R bin || warn "stow bin failed"
+  ensure_dir "$HOME/.config/backup"
+  ensure_dir "$HOME/.config/systemd/user"
+  for _pkg in restic systemd; do
+    stow --no-folding -d "$DOTFILES_ROOT" -t "$HOME" -R "$_pkg" || die "stow failed for $_pkg"
+  done
+  [ -x "$HOME/.local/bin/bak" ] || die "bak not linked into ~/.local/bin"
+
+  if ! _backup_configured; then
+    warn "backup not configured: token-set restic_password   (R2 later: restic_repository r2_access_key_id r2_secret_access_key)"
+    warn "units are installed; re-run only this module afterwards (module: backup)"
+    return 0
+  fi
+
+  # Local repo always; the remote one only when reachable. Never fatal.
+  "$HOME/.local/bin/bak" init || warn "bak init reported a problem"
+
+  if [ "${BACKUP_ADOPT:-}" = 1 ]; then
+    log "adopting latest snapshots (existing files are kept)"
+    BAK_ADOPT_REPLACE_CLAUDE_MEM=1 "$HOME/.local/bin/bak" adopt learnings || warn "adopt learnings failed (re-run: bak adopt learnings)"
+    "$HOME/.local/bin/bak" adopt works --background || warn "could not start the works restore"
+    warn "works is restoring in the background: bak status ; restart the claude-mem worker so it opens the restored DB"
+  fi
+
+  if [ -n "${BACKUP_NO_SYSTEMD:-}" ]; then
+    log "BACKUP_NO_SYSTEMD set: timers not enabled (run: bak run learnings / works ; bak push)"
+    return 0
+  fi
+  if systemctl --user daemon-reload 2>/dev/null; then
+    systemctl --user enable --now bak-learnings.timer bak-works.timer bak-push.timer bak-maintenance.timer ||
+      warn "could not enable timers"
+    log "timers: $(systemctl --user list-timers 'bak-*' --no-legend 2>/dev/null | wc -l) scheduled (bak status to check)"
+  else
+    warn "no systemd user manager here; schedule 'bak run learnings' hourly, 'bak run works' daily, 'bak push' every 15 min"
+  fi
+}

@@ -1,0 +1,13 @@
+[Unit]
+Description=bak: local backup of ~/Works ~/Projects ~/Documents ~/dotfiles; never uses the network
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/bak run works
+# Background work must never compete with the desktop.
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=20
+TimeoutStartSec=6h
+# SIGTERM first (restic stops cleanly, partial uploads are resumable), SIGKILL after this.
+TimeoutStopSec=60
