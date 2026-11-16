@@ -15,6 +15,7 @@
 #   BOOTSTRAP_SKIP="pkgs import gh clone run"   any of these steps, space separated
 #   BOOTSTRAP_BUNDLE=FILE                       use a local bundle instead of BOOT_URL
 #   BOOT_OTP=123456                             authenticator code (else prompted; ~/.tokens/.boot bearer skips it)
+#   BOOT_PASSPHRASE_DEADLINE=60                 seconds allowed for the passphrase after an accepted code (not for the bearer)
 #
 # Manual by nature afterwards: gcloud auth login (x3), bw login / op signin,
 # one re-login for the docker group.
@@ -23,6 +24,8 @@ set -eu
 umask 077
 
 BOOT_URL=${BOOT_URL:-https://boot.levantarlabs.com}
+BOOT_PASSPHRASE_DEADLINE=${BOOT_PASSPHRASE_DEADLINE:-60}  # seconds to enter the passphrase after an accepted code
+CODE_AT=
 DOTFILES_REPO=${DOTFILES_REPO:-https://github.com/ittisafur/dotfiles-arch.git}
 DOTFILES_DIR=${DOTFILES_DIR:-$HOME/dotfiles}
 BOOTSTRAP_SKIP=${BOOTSTRAP_SKIP:-}
@@ -87,8 +90,46 @@ bearer_url_ok() { # $1 url
   return 1
 }
 
+# Clock skew vs the server (Date: header of the same response); warning only.
+clock_check() { # $1 headers file
+  _d=$(grep -i '^date:' "$1" 2>/dev/null | head -n 1 | tr -d '\r' | cut -d: -f2- | sed 's/^ *//')
+  [ -n "$_d" ] || return 0
+  _s=$(date -d "$_d" +%s 2>/dev/null) || return 0
+  _l=$(date +%s); _k=$((_s - _l)); [ "$_k" -ge 0 ] || _k=$((0 - _k))
+  [ "$_k" -le 20 ] || warn "your clock differs from the server by $_k s; codes may be rejected (timedatectl set-ntp true)"
+  return 0
+}
+
+# Decrypt with the passphrase deadline: when an authenticator code was accepted (CODE_AT set),
+# the passphrase must be entered within BOOT_PASSPHRASE_DEADLINE (default 60) s of that moment.
+# The bearer/file paths have no deadline. On timeout or failure the bundle copy is deleted.
+decrypt_bundle() { # $1 dir holding secrets.age
+  _dl=${BOOT_PASSPHRASE_DEADLINE:-60}; _rc=0
+  if [ -z "$CODE_AT" ]; then
+    age -d -o "$1/bundle.tar" "$1/secrets.age" || die "decryption failed (wrong passphrase?)"
+    return 0
+  fi
+  _left=$((_dl - ($(date +%s) - CODE_AT)))
+  if [ "$_left" -le 0 ]; then
+    rm -f "$1/secrets.age" "$1/secrets.age.hdr" "$1/bundle.tar"
+    die "too slow: start over, a new authenticator code is needed"
+  fi
+  log "Enter the passphrase within $_dl s (the code was just accepted)"
+  if command -v timeout >/dev/null 2>&1; then
+    timeout --foreground "$_left" age -d -o "$1/bundle.tar" "$1/secrets.age" || _rc=$?
+  else
+    warn "timeout not found; the $_dl s passphrase deadline is not enforced"
+    age -d -o "$1/bundle.tar" "$1/secrets.age" || _rc=$?
+  fi
+  if [ "$_rc" -ne 0 ]; then
+    rm -f "$1/secrets.age" "$1/secrets.age.hdr" "$1/bundle.tar"
+    [ "$_rc" -ne 124 ] || die "too slow: start over, a new authenticator code is needed"
+    die "decryption failed (wrong passphrase?)"
+  fi
+}
+
 fetch_bundle() { # $1 url, $2 dest
-  _url=$1; _out=$2; _tok="$HOME/.tokens/.boot"; _try=0; _bearer=0
+  _url=$1; _out=$2; _tok="$HOME/.tokens/.boot"; _try=0; _bearer=0; CODE_AT=
   if [ -s "$_tok" ] && [ -r "$_tok" ]; then
     if bearer_url_ok "$_url"; then _bearer=1
     else warn "not sending the saved bearer to this URL (only https://boot.levantarlabs.com); using an authenticator code"; fi
@@ -113,7 +154,9 @@ fetch_bundle() { # $1 url, $2 dest
         | curl -sS -K - -D "$_out.hdr" -o "$_out" -w '%{http_code}' "$_url") || die "could not reach $_url"
     fi
     case "$_hc" in
-      200) rm -f "$_out.hdr"; return 0 ;;
+      200) CODE_AT=
+           if [ "$_bearer" -eq 0 ]; then CODE_AT=$(date +%s); clock_check "$_out.hdr"; fi
+           rm -f "$_out.hdr"; return 0 ;;
       429) _ra=$(grep -i '^retry-after:' "$_out.hdr" | tr -d '\r' | cut -d: -f2- | tr -d ' ')
            die "downloads are locked after too many wrong codes; retry in ${_ra:-?} seconds (or use a machine with ~/.tokens/.boot)" ;;
       401) if [ "$_bearer" -eq 1 ]; then
@@ -135,7 +178,7 @@ import_secrets() {
     fetch_bundle "$BOOT_URL/secrets.age" "$TMPD/secrets.age"
   fi
   [ -s "$TMPD/secrets.age" ] || die "empty bundle"
-  age -d -o "$TMPD/bundle.tar" "$TMPD/secrets.age" || die "decryption failed (wrong passphrase?)"
+  decrypt_bundle "$TMPD"
   tar -tf "$TMPD/bundle.tar" >"$TMPD/names" || die "bundle is not a tar archive"
   tar -tvf "$TMPD/bundle.tar" | cut -c1 | grep -qE '[lh]' && die "refusing bundle with links"
   while IFS= read -r _n; do
