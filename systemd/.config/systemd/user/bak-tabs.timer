@@ -1,0 +1,11 @@
+[Unit]
+Description=bak: hourly backup of open browser tabs
+
+[Timer]
+OnCalendar=*-*-* *:40:00
+RandomizedDelaySec=120
+Persistent=true
+Unit=bak-tabs.service
+
+[Install]
+WantedBy=timers.target

@@ -55,9 +55,9 @@ install_backup() {
     return 0
   fi
   if systemctl --user daemon-reload 2>/dev/null; then
-    _timers="bak-learnings.timer bak-works.timer bak-browsers.timer bak-media.timer bak-push.timer bak-maintenance.timer"
+    _timers="bak-learnings.timer bak-works.timer bak-tabs.timer bak-browsers.timer bak-media.timer bak-push.timer bak-maintenance.timer"
     if [ -z "${BACKUP_PUSH_IN_VM:-}" ] && command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet; then
-      _timers="bak-learnings.timer bak-works.timer bak-browsers.timer bak-media.timer bak-maintenance.timer"
+      _timers="bak-learnings.timer bak-works.timer bak-tabs.timer bak-browsers.timer bak-media.timer bak-maintenance.timer"
       log "virtual machine detected: bak-push.timer not enabled so a test VM cannot write to the real remote (BACKUP_PUSH_IN_VM=1 to override)"
     fi
     # shellcheck disable=SC2086

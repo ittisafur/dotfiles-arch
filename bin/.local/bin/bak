@@ -3,7 +3,7 @@
 # `push` copies to R2 whenever the network allows and silently no-ops when it does not.
 #
 #   bak init                          create the LOCAL repo; also the remote one when reachable
-#   bak run [learnings|works|browsers|media|all] [--dry-run]     stage 1: back up to the local repo (never uses the network)
+#   bak run [learnings|works|browsers|tabs|media|all] [--dry-run]     stage 1: back up to the local repo (never uses the network)
 #   bak push                          stage 2: restic copy local -> R2 (retry+backoff, resumable, kill-safe, flock)
 #   bak projects                      list project dirs auto-discovered outside the works roots (marker, size, git or not)
 #   bak status                        local snapshots, NOT-YET-PUSHED counts, last push age, background restore
@@ -13,7 +13,7 @@
 #   bak maintenance                   weekly: local forget+prune+check; remote forget, monthly prune/data-check, optional copy
 #   bak copy                          copy local -> BAK_REPOSITORY2 (optional second remote, e.g. rclone:gdrive:backup)
 #   bak restore <tag> <dir> [snap]    read from local if it has the tag, else from R2 (refuses / and $HOME)
-#   bak adopt [learnings|works|browsers|media] [--background]   fresh machine: restore without overwriting existing files
+#   bak adopt [learnings|works|browsers|tabs|media] [--background]   fresh machine: restore without overwriting existing files
 #   bak drill                         restore learnings to a scratch dir and verify it
 #   bak r2-setup [--apply]            Cloudflare bucket + 90-day Infrequent Access rule (dry-run by default)
 #
@@ -29,6 +29,11 @@
 #                            browser open the run is skipped. Restore: `bak adopt browsers` (BAK_ADOPT_REPLACE_BROWSERS=1 moves
 #                            an existing profile/keyring aside as *.pre-adopt.<ts> first). Logins only decrypt on a machine
 #                            whose login password matches the old one (or after unlocking the restored keyring once).
+#       tabs      (hourly, works WHILE browsers are open) = the open tabs/windows of every profile: Chromium-family
+#                            <profile>/Sessions, Firefox sessionstore-backups. Staged with rsync into <state>/tabs-stage first, then
+#                            snapshotted (session files are append-only; a half-written tail is tolerated by the browser). Restored
+#                            on top of the browsers set (`bak adopt browsers` does this automatically); the browser then offers
+#                            "Restore"/"Continue where you left off". The original Sessions dir is moved aside as *.pre-adopt.<ts>.
 #       media     (daily)  = ~/Pictures ~/Videos (screenshots, screen recordings); secondary, pushed last.
 #
 # Config: env or ~/.config/backup/bak.env (BAK_* KEY=VALUE lines; the environment wins):
@@ -72,7 +77,7 @@ STALE_MEDIA=${BAK_STALE_MEDIA:-604800}          # 7d
 BROWSER_PATHS=${BAK_BROWSER_PATHS:-"$HOME/.config/google-chrome $HOME/.config/chromium $HOME/.config/BraveSoftware $HOME/.config/vivaldi $HOME/.config/microsoft-edge $HOME/.mozilla $HOME/.config/mozilla $HOME/.local/share/keyrings"}
 BROWSER_PROCS=${BAK_BROWSER_PROCS:-"chrome chromium brave vivaldi-bin msedge firefox"}
 MEDIA_PATHS=${BAK_MEDIA_PATHS:-"$HOME/Pictures $HOME/Videos"}
-ALL_TAGS="learnings works browsers media"
+ALL_TAGS="learnings tabs browsers works media"
 LIMIT_UP=${BAK_LIMIT_UPLOAD:-2048}              # KiB/s, applies to push/remote ops
 LIMIT_DOWN=${BAK_LIMIT_DOWNLOAD:-0}
 PUSH_RETRIES=${BAK_PUSH_RETRIES:-3}
@@ -409,6 +414,18 @@ backup_tag() { # tag dry-run(0/1)  — runs against the LOCAL repo only
       say "browsers: ${#roots[@]} path(s)"
       restic "${args[@]}" "${roots[@]}" || rc=$?
       ;;
+    tabs)
+      local ts=$STATE_DIR/tabs-stage found=0 d rel
+      command -v rsync >/dev/null 2>&1 || die "rsync required for the tabs set"
+      mkdir -p "$ts"
+      while IFS= read -r -d '' d; do
+        rel=${d#"$HOME/"}; mkdir -p "$ts/$rel"
+        rsync -a --delete -- "$d/" "$ts/$rel/" && found=$((found + 1))
+      done < <(for p in $BROWSER_PATHS; do [ -d "$p" ] && find "$p" -maxdepth 4 -type d \( -name Sessions -o -name sessionstore-backups \) -print0 2>/dev/null; done)
+      [ "$found" -gt 0 ] || { say "tabs: no session dirs found"; return 10; }
+      say "tabs: $found session dir(s) staged"
+      restic "${args[@]}" "$ts" || rc=$?
+      ;;
     media)
       local roots=()
       for p in $MEDIA_PATHS; do [ -d "$p" ] && roots+=("$p"); done
@@ -430,7 +447,7 @@ cmd_run() {
   for a in "$@"; do
     case $a in
       --dry-run) dry=1 ;;
-      learnings|works|browsers|media|all) which=$a ;;
+      learnings|works|browsers|tabs|media|all) which=$a ;;
       *) die "run: unknown arg $a" ;;
     esac
   done
@@ -690,7 +707,7 @@ cmd_status() {
   else
     say "remote: not configured (local-only)"
   fi
-  adopt_status_line learnings; adopt_status_line works; adopt_status_line browsers; adopt_status_line media
+  adopt_status_line learnings; adopt_status_line works; adopt_status_line browsers; adopt_status_line tabs; adopt_status_line media
   say "work not safely in git:"
   local r gitdir seen=0 rem dirty unp2 p
   while IFS= read -r -d '' gitdir; do
@@ -739,7 +756,7 @@ pick_source() { # tag -> RESTIC_REPOSITORY = local when it has the tag, else rem
 }
 
 cmd_restore() {
-  [ $# -ge 2 ] || die "usage: bak restore <learnings|works|browsers|media> <dir> [snapshot]"
+  [ $# -ge 2 ] || die "usage: bak restore <learnings|works|browsers|tabs|media> <dir> [snapshot]"
   local tag=$1 dir=$2 snap=${3:-latest}
   guard_target "$dir"; mkdir -p "$dir"
   setup_password; pick_source "$tag"
@@ -767,6 +784,19 @@ adopt_browsers() { # $1 = restored copy of the old home. Profiles are moved in w
     say "browsers: restored ~/$rel"
   done
   say "browsers: log out and back in once so the keyring daemon reloads; logins decrypt only with the old login password"
+}
+
+adopt_tabs() { # $1 = restored copy of the old home: put the saved Sessions dirs back (moved aside, never deleted)
+  local srel=${STATE_DIR#"$HOME"/}; [ "$srel" != "$STATE_DIR" ] || srel=.local/state/bak   # state dir relative to home
+  local stage=$1/$srel/tabs-stage d rel ts b; ts=$(now)
+  [ -d "$stage" ] || { warn "tabs: snapshot has no staged session dirs"; return 0; }
+  if b=$(browsers_running); then warn "tabs: $b is running; close it and run: bak adopt tabs"; return 0; fi
+  while IFS= read -r -d '' d; do
+    rel=${d#"$stage/"}
+    [ -e "$HOME/$(dirname "$rel")" ] || continue   # that profile does not exist here (browsers set not restored)
+    if [ -e "$HOME/$rel" ]; then mv "$HOME/$rel" "$HOME/$rel.pre-adopt.$ts"; fi
+    mv "$d" "$HOME/$rel"; say "tabs: restored ~/$rel"
+  done < <(find "$stage" -maxdepth 4 -type d \( -name Sessions -o -name sessionstore-backups \) -print0)
 }
 
 adopt_once() { # one restore+merge attempt; run in a subshell (die only ends the attempt)
@@ -797,6 +827,13 @@ adopt_once() { # one restore+merge attempt; run in a subshell (die only ends the
   mkdir -p "$HOME"
   if [ "$tag" = browsers ]; then
     adopt_browsers "$tmp$old"
+    # the hourly tabs set is newer than the closed-browser snapshot: overlay it (best effort)
+    local tt tf=(--tag tabs); tt=$(mktemp -d "$STATE_DIR/adopt.XXXXXX"); TMPDIRS+=("$tt")
+    [ -n "${BAK_RESTORE_HOST:-}" ] && tf+=(--host "$BAK_RESTORE_HOST")
+    if ( pick_source tabs; restic restore latest "${tf[@]}" --target "$tt" >/dev/null 2>&1 ); then adopt_tabs "$tt$old"
+    else say "tabs: no tabs snapshot to overlay"; fi
+  elif [ "$tag" = tabs ]; then
+    adopt_tabs "$tmp$old"
   else
     (cd "$tmp$old" && tar -cf - --exclude=./.local/state .) | (cd "$HOME" && tar -xf - --skip-old-files) || die "merge failed"
   fi
@@ -830,7 +867,7 @@ cmd_adopt() {
     case $a in
       --background) bg=1 ;;
       --child) child=1 ;;
-      learnings|works|browsers|media) tag=$a ;;
+      learnings|works|browsers|tabs|media) tag=$a ;;
       *) die "adopt: unknown arg $a" ;;
     esac
   done

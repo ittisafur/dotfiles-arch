@@ -1,0 +1,11 @@
+[Unit]
+Description=bak: local backup of open browser tabs/windows (session files); works while browsers are open; never uses the network
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/bak run tabs
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=20
+TimeoutStartSec=30min
+TimeoutStopSec=60
