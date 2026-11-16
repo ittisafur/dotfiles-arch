@@ -15,3 +15,6 @@ bash/.config/bash/exports.sh
 *.log
 firebase-debug.log
 tmux-*-*.log
+
+# Runtime/state dirs must never live in the repo (bak staging holds copies of private notes)
+**/.local/state/
