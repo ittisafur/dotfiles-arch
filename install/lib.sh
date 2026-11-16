@@ -94,7 +94,13 @@ _aur_add() {
   fi
   need_cmd omarchy
   log "AUR: $_pkg"
-  omarchy pkg aur add "$_pkg" || warn "failed: $_pkg"
+  # Source tarballs come from GitHub/other hosts and a single transient download failure is common
+  # on first boot: retry twice before giving up.
+  omarchy pkg aur add "$_pkg" && return 0
+  warn "AUR install failed for $_pkg, retrying in 15s"
+  sleep 15
+  omarchy pkg aur add "$_pkg" && return 0
+  warn "failed: $_pkg"
 }
 
 # --- sudo session -----------------------------------------------------------
