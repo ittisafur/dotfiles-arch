@@ -53,3 +53,10 @@ storybook-static
 .serverless
 .aws-sam
 .stack-work
+# per-project (user decision 2026-11-17): old archive + regenerable exports
+**/Kanarys/WPprojects/storage-*.tar.gz
+**/home-reading-helper-backend/temp
+# WordPress: core is re-downloadable, ai1wm-backups are All-in-One Migration archives (backups of backups)
+ai1wm-backups
+wp-admin
+wp-includes
