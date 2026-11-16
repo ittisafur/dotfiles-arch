@@ -170,7 +170,7 @@ That rsyncs `~/Projects/agent-skills/` (excluding `.git`) and re-runs `link-skil
 
 ## Ollama (system service + GPU)
 
-**System** Ollama (`ollama.service`, `OLLAMA_HOST=0.0.0.0:11434`) is separate from `/home/itti/ai` (Fable/LiteLLM).
+**System** Ollama (`ollama.service`, `OLLAMA_HOST=127.0.0.1:11434` by default; set `OLLAMA_BIND=<tailnet-ip>:11434` to widen) is separate from `/home/itti/ai` (Fable/LiteLLM).
 
 If inference is CPU-only while `nvidia-smi` shows the RTX 3060, the install tree is often **truncated** (empty `cuda_v12`, missing `llama-server` under `/usr/local/lib/ollama`). From Omarchy:
 

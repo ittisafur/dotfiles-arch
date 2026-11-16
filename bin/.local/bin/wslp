@@ -101,6 +101,12 @@ resolve_target() {
 remote_basename() {
   _tsbase=$1
   _ext=$2
+  # The extension comes from a local filename and is interpolated into a remote shell
+  # string below: allow only short alphanumerics, otherwise fall back to "bin".
+  case "$_ext" in
+    ""|*[!A-Za-z0-9]*) _ext=bin ;;
+  esac
+  [ "${#_ext}" -le 8 ] || _ext=bin
   ssh $SSH_OPTS "$HOST" "sh -c '
     mkdir -p \"\$HOME/clipboard\"
     base=\"$_tsbase\"

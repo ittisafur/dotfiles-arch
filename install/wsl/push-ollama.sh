@@ -71,6 +71,14 @@ validate_archive() {
   log "validate: zstd -t (${_sz} bytes) — may take a minute"
   zstd -t "$ARCHIVE_PATH" >/dev/null || die "zstd test failed — corrupt archive; delete and re-fetch"
   # Member check after extract on WSL (full tar -t of 1.4G is too slow here).
+  _sha=$(sha256sum "$ARCHIVE_PATH" | cut -d' ' -f1)
+  if [ -n "${OLLAMA_SHA256:-}" ]; then
+    [ "$_sha" = "$OLLAMA_SHA256" ] || die "sha256 mismatch (got $_sha, pinned $OLLAMA_SHA256) — refusing to install as root"
+    log "validate: sha256 matches pinned OLLAMA_SHA256"
+  else
+    warn "OLLAMA_SHA256 not pinned; archive sha256=$_sha"
+    warn "  compare with the release's sha256sum.txt, then re-run with OLLAMA_SHA256=$_sha to pin"
+  fi
   log "validate: OK (size + zstd)"
 }
 
@@ -83,9 +91,16 @@ push_archive() {
 }
 
 install_remote() {
-  log "install: extract on ${REMOTE_WSL_SSH} (needs sudo password)"
+  # Ollama has no auth: default to loopback. Opt in to a wider bind (e.g. the tailnet IP)
+  # with OLLAMA_BIND=100.x.y.z:11434. Existing units that already set OLLAMA_HOST are left alone.
+  _bind=${OLLAMA_BIND:-127.0.0.1:11434}
+  case "$_bind" in
+    *[!0-9.:]*|"") die "OLLAMA_BIND must look like 127.0.0.1:11434 (got: $_bind)" ;;
+  esac
+  [ "${_bind%%:*}" = "0.0.0.0" ] && warn "OLLAMA_BIND=0.0.0.0 exposes unauthenticated Ollama on every interface"
+  log "install: extract on ${REMOTE_WSL_SSH} (needs sudo password; OLLAMA_HOST=${_bind} if unset)"
   # Interactive TTY for sudo. Preserves OLLAMA_HOST / rewrites context env.
-  ssh -t "$REMOTE_WSL_SSH" "bash -s" <<'REMOTE'
+  ssh -t "$REMOTE_WSL_SSH" "OLLAMA_BIND='${_bind}' bash -s" <<'REMOTE'
 set -eu
 ARCHIVE="$HOME/.cache/ollama-dist/ollama-linux-amd64.tar.zst"
 [ -f "$ARCHIVE" ] || { echo "missing $ARCHIVE"; exit 1; }
@@ -119,7 +134,7 @@ if [ -f "$UNIT" ]; then
     :
   fi
   if ! grep -q 'OLLAMA_HOST=' "$UNIT"; then
-    sudo sed -i '/\[Service\]/a Environment="OLLAMA_HOST=0.0.0.0:11434"' "$UNIT"
+    sudo sed -i "/\[Service\]/a Environment=\"OLLAMA_HOST=${OLLAMA_BIND}\"" "$UNIT"
   fi
   if ! grep -q 'OLLAMA_CONTEXT_LENGTH=' "$UNIT"; then
     sudo sed -i '/\[Service\]/a Environment="OLLAMA_CONTEXT_LENGTH=65536"' "$UNIT"
