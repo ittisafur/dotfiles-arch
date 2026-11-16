@@ -1,21 +1,6 @@
 # shellcheck shell=sh
 # Docker, OpenJDK, Rust, Go, lazygit, lazydocker, and foot as default terminal.
 
-_pkg_present() {
-  pacman -Q "$1" >/dev/null 2>&1
-}
-
-_repo_add() {
-  _pkg=$1
-  if _pkg_present "$_pkg"; then
-    log "present: $_pkg"
-    return 0
-  fi
-  need_cmd omarchy
-  log "pkg: $_pkg"
-  omarchy pkg add "$_pkg" || warn "failed: $_pkg"
-}
-
 _in_docker_group_configured() {
   # Prefer Omarchy helper when available.
   if command -v omarchy-sudo-docker >/dev/null 2>&1; then

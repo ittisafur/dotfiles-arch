@@ -1,21 +1,6 @@
 # shellcheck shell=sh
 # Password managers: Bitwarden + 1Password (GUI and CLI).
 
-_pkg_present() {
-  pacman -Q "$1" >/dev/null 2>&1
-}
-
-_repo_add() {
-  _pkg=$1
-  if _pkg_present "$_pkg"; then
-    log "present: $_pkg"
-    return 0
-  fi
-  need_cmd omarchy
-  log "pkg: $_pkg"
-  omarchy pkg add "$_pkg" || warn "failed: $_pkg"
-}
-
 install_passwords() {
   need_cmd omarchy
 

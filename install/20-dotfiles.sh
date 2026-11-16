@@ -13,7 +13,8 @@ _stow_package() {
   fi
   log "stow $_pkg -> $_target"
   # Restow if already linked; adopt is avoided — we backup conflicts first.
-  stow -d "$DOTFILES_ROOT" -t "$_target" -R "$_pkg" 2>/tmp/dotfiles-stow.err || {
+  _stow_err=$(mktemp)
+  stow -d "$DOTFILES_ROOT" -t "$_target" -R "$_pkg" 2>"$_stow_err" || {
     warn "stow conflict for $_pkg; attempting conflict cleanup"
     # shellcheck disable=SC2013
     while IFS= read -r line; do
@@ -25,9 +26,10 @@ _stow_package() {
           fi
           ;;
       esac
-    done </tmp/dotfiles-stow.err
-    stow -d "$DOTFILES_ROOT" -t "$_target" -R "$_pkg" || die "stow failed for $_pkg"
+    done <"$_stow_err"
+    stow -d "$DOTFILES_ROOT" -t "$_target" -R "$_pkg" || { rm -f "$_stow_err"; die "stow failed for $_pkg"; }
   }
+  rm -f "$_stow_err"
 }
 
 install_dotfiles() {

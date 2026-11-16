@@ -1,21 +1,6 @@
 # shellcheck shell=sh
 # MySQL 9.7 LTS via Docker + client tools. Credentials from ~/.env.
 
-_pkg_present() {
-  pacman -Q "$1" >/dev/null 2>&1
-}
-
-_repo_add() {
-  _pkg=$1
-  if _pkg_present "$_pkg"; then
-    log "present: $_pkg"
-    return 0
-  fi
-  need_cmd omarchy
-  log "pkg: $_pkg"
-  omarchy pkg add "$_pkg" || warn "failed: $_pkg"
-}
-
 _docker() {
   if docker info >/dev/null 2>&1; then
     docker "$@"
@@ -60,13 +45,15 @@ install_mysql() {
   _load_env
 
   # Real MySQL-protocol client (NOT MariaDB — causes socket/auth collisions)
-  if command -v mysql >/dev/null 2>&1 && mysql --version 2>&1 | grep -qi mariadb; then
+  # Check /usr/bin/mysql, not `command -v mysql`: the stowed ~/.local/bin/mysql TCP wrapper
+  # always exists and would hide a missing real client on a fresh machine.
+  if [ -x /usr/bin/mysql ] && /usr/bin/mysql --version 2>&1 | grep -qi mariadb; then
     warn "MariaDB mysql client detected — remove it and install percona-server-clients"
   fi
-  if ! command -v mysql >/dev/null 2>&1; then
+  if [ ! -x /usr/bin/mysql ]; then
     _repo_add percona-server-clients || warn "percona-server-clients missing"
   else
-    log "mysql client: $(mysql --version 2>/dev/null | head -n1)"
+    log "mysql client: $(/usr/bin/mysql --version 2>/dev/null | head -n1)"
   fi
   # Default TCP client config (bare `mysql` must not use /run/mysqld socket)
   if [ ! -f "$HOME/.my.cnf" ]; then

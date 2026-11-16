@@ -3,6 +3,8 @@
 
 install_claude_mem() {
   need_cmd npx
+  # claude-mem bootstraps bun, which needs unzip (absent on minimal Arch images).
+  _repo_add unzip
 
   export PATH="$HOME/.local/bin:$PATH"
 

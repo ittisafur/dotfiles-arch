@@ -2,10 +2,6 @@
 # Tailscale mesh VPN — package, daemon, operator, Taildrop receive, bar plugin, admin webapp.
 # Login is non-blocking: use TAILSCALE_AUTHKEY from ~/.env, or print a hint for `tailscale up`.
 
-_pkg_present() {
-  pacman -Q "$1" >/dev/null 2>&1
-}
-
 _tailscale_logged_in() {
   command -v tailscale >/dev/null 2>&1 || return 1
   # BackendState Running / NeedsLogin / Stopped — NeedsLogin means logged out.

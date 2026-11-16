@@ -1,32 +1,6 @@
 # shellcheck shell=sh
 # Desktop apps, CLIs, and web apps for day-to-day work.
 
-_pkg_present() {
-  pacman -Q "$1" >/dev/null 2>&1
-}
-
-_aur_add() {
-  _pkg=$1
-  if _pkg_present "$_pkg"; then
-    log "present: $_pkg"
-    return 0
-  fi
-  need_cmd omarchy
-  log "AUR: $_pkg"
-  omarchy pkg aur add "$_pkg" || warn "failed: $_pkg"
-}
-
-_repo_add() {
-  _pkg=$1
-  if _pkg_present "$_pkg"; then
-    log "present: $_pkg"
-    return 0
-  fi
-  need_cmd omarchy
-  log "pkg: $_pkg"
-  omarchy pkg add "$_pkg" || warn "failed: $_pkg"
-}
-
 _webapp() {
   # _webapp Name URL [icon]
   _name=$1

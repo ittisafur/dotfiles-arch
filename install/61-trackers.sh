@@ -2,10 +2,6 @@
 # Freelance trackers from AUR binaries only (no webapps).
 # Upwork + upwork-wayland; TopTracker = Toptal's official time tracker.
 
-_pkg_present() {
-  pacman -Q "$1" >/dev/null 2>&1
-}
-
 _aur_add() {
   _pkg=$1
   if _pkg_present "$_pkg"; then
@@ -17,17 +13,6 @@ _aur_add() {
   # Prefer system python for AUR builds — mise python lacks distutils and
   # breaks gtk2 / g-ir-scanner (TopTracker dep chain).
   PATH="/usr/bin:/usr/local/bin:$PATH" omarchy pkg aur add "$_pkg" || warn "failed: $_pkg"
-}
-
-_repo_add() {
-  _pkg=$1
-  if _pkg_present "$_pkg"; then
-    log "present: $_pkg"
-    return 0
-  fi
-  need_cmd omarchy
-  log "pkg: $_pkg"
-  omarchy pkg add "$_pkg" || warn "failed: $_pkg"
 }
 
 install_trackers() {

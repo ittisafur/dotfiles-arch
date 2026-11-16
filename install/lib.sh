@@ -68,3 +68,107 @@ run_module() {
   # shellcheck disable=SC1090
   . "$_file"
 }
+
+# --- shared package helpers (previously copy-pasted into 7 modules) ---
+
+_pkg_present() {
+  pacman -Q "$1" >/dev/null 2>&1
+}
+
+_repo_add() {
+  _pkg=$1
+  if _pkg_present "$_pkg"; then
+    log "present: $_pkg"
+    return 0
+  fi
+  need_cmd omarchy
+  log "pkg: $_pkg"
+  omarchy pkg add "$_pkg" || warn "failed: $_pkg"
+}
+
+_aur_add() {
+  _pkg=$1
+  if _pkg_present "$_pkg"; then
+    log "present: $_pkg"
+    return 0
+  fi
+  need_cmd omarchy
+  log "AUR: $_pkg"
+  omarchy pkg aur add "$_pkg" || warn "failed: $_pkg"
+}
+
+# --- sudo session -----------------------------------------------------------
+# One password prompt for the whole bootstrap. With FORCE=1 (or SUDO_NOPASSWD=1) a
+# *temporary* NOPASSWD drop-in is installed for this user and removed when the run
+# ends (EXIT/INT/TERM) — plus a watchdog that removes it even if the run is SIGKILLed.
+# Opt out with SUDO_NOPASSWD=0; then only a timestamp keepalive is used.
+SUDO_KEEPALIVE_PID=
+SUDO_WATCHDOG_PID=
+SUDOERS_DROPIN=
+
+_sudo_nopasswd_wanted() {
+  [ "${SUDO_NOPASSWD:-}" = 0 ] && return 1
+  [ "${SUDO_NOPASSWD:-}" = 1 ] && return 0
+  [ -n "${FORCE:-}" ]
+}
+
+_sudo_nopasswd_begin() {
+  _sf="/etc/sudoers.d/99-dotfiles-bootstrap"
+  _st=$(mktemp)
+  printf '# temporary: removed when install/main.sh exits\n%s ALL=(ALL) NOPASSWD: ALL\n' \
+    "${USER:-$(id -un)}" >"$_st"
+  if command -v visudo >/dev/null 2>&1 && ! sudo visudo -cf "$_st" >/dev/null 2>&1; then
+    warn "sudoers drop-in failed validation; using timestamp keepalive instead"
+    rm -f "$_st"
+    return 1
+  fi
+  if ! sudo install -m 0440 -o root -g root "$_st" "$_sf"; then
+    warn "could not install sudoers drop-in; using timestamp keepalive instead"
+    rm -f "$_st"
+    return 1
+  fi
+  rm -f "$_st"
+  SUDOERS_DROPIN=$_sf
+  # Watchdog: remove the drop-in as soon as this shell is gone, however it died.
+  _wp=$$
+  ( while kill -0 "$_wp" 2>/dev/null; do sleep 2; done; sudo -n rm -f "$_sf" ) >/dev/null 2>&1 &
+  SUDO_WATCHDOG_PID=$!
+  log "sudo: temporary passwordless sudo active for this run (removed on exit)"
+}
+
+_sudo_keepalive_begin() {
+  [ -n "${SUDO_KEEPALIVE_PID:-}" ] && return 0
+  _kp=$$
+  # Redirect output: a lingering sleep would otherwise hold the log pipe open at exit.
+  ( while kill -0 "$_kp" 2>/dev/null; do sleep 50; sudo -n -v 2>/dev/null || exit 0; done ) >/dev/null 2>&1 &
+  SUDO_KEEPALIVE_PID=$!
+}
+
+sudo_session_begin() {
+  command -v sudo >/dev/null 2>&1 || return 0
+  if [ ! -t 0 ] && ! sudo -n true 2>/dev/null; then
+    warn "no tty and no cached sudo; sudo-dependent steps may warn"
+    return 0
+  fi
+  sudo -v || { warn "sudo -v failed; continuing without sudo session"; return 0; }
+  if _sudo_nopasswd_wanted && _sudo_nopasswd_begin; then
+    return 0
+  fi
+  _sudo_keepalive_begin
+}
+
+sudo_session_end() {
+  [ -n "${SUDO_KEEPALIVE_PID:-}" ] && kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
+  SUDO_KEEPALIVE_PID=
+  [ -n "${SUDO_WATCHDOG_PID:-}" ] && kill "$SUDO_WATCHDOG_PID" 2>/dev/null || true
+  SUDO_WATCHDOG_PID=
+  if [ -n "${SUDOERS_DROPIN:-}" ]; then
+    sudo -n rm -f "$SUDOERS_DROPIN" 2>/dev/null || sudo rm -f "$SUDOERS_DROPIN" 2>/dev/null || \
+      warn "REMOVE MANUALLY: sudo rm $SUDOERS_DROPIN"
+    SUDOERS_DROPIN=
+  fi
+}
+
+# Backwards-compatible names (used by install/vm/setup-host.sh).
+sudo_keepalive() { sudo_session_begin; }
+sudo_keepalive_stop() { sudo_session_end; }

@@ -1,21 +1,6 @@
 # shellcheck shell=sh
 # PostgreSQL 18.6 via Docker + client tools. Credentials from ~/.env.
 
-_pkg_present() {
-  pacman -Q "$1" >/dev/null 2>&1
-}
-
-_repo_add() {
-  _pkg=$1
-  if _pkg_present "$_pkg"; then
-    log "present: $_pkg"
-    return 0
-  fi
-  need_cmd omarchy
-  log "pkg: $_pkg"
-  omarchy pkg add "$_pkg" || warn "failed: $_pkg"
-}
-
 _docker() {
   if docker info >/dev/null 2>&1; then
     docker "$@"
@@ -54,9 +39,40 @@ _load_env() {
   export POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB
 }
 
+# MySQL-style client defaults: TCP → Docker (bare `psql` / `psql -U …`).
+# Password stays in ~/.pgpass only — never in environment.d.
+_write_postgres_client_defaults() {
+  _pgpass="$HOME/.pgpass"
+  cat >"$_pgpass" <<EOF
+127.0.0.1:5432:*:${POSTGRES_USER}:${POSTGRES_PASSWORD}
+localhost:5432:*:${POSTGRES_USER}:${POSTGRES_PASSWORD}
+EOF
+  chmod 600 "$_pgpass"
+  log "wrote ~/.pgpass (TCP → Docker Postgres)"
+
+  mkdir -p "$HOME/.config/environment.d"
+  cat >"$HOME/.config/environment.d/postgres-docker.conf" <<EOF
+# Docker Postgres client defaults (install/90-postgres.sh). Password: ~/.pgpass
+PGHOST=127.0.0.1
+PGPORT=5432
+PGUSER=${POSTGRES_USER}
+PGDATABASE=${POSTGRES_DB}
+EOF
+  log "wrote ~/.config/environment.d/postgres-docker.conf"
+  systemctl --user daemon-reload 2>/dev/null || true
+
+  export PGHOST=127.0.0.1
+  export PGPORT=5432
+  export PGUSER="$POSTGRES_USER"
+  export PGDATABASE="$POSTGRES_DB"
+  # Prefer .pgpass over env password for client checks
+  unset PGPASSWORD 2>/dev/null || true
+}
+
 install_postgres() {
   need_cmd docker
   _load_env
+  _write_postgres_client_defaults
 
   _repo_add postgresql-libs
   _repo_add postgresql
@@ -111,9 +127,10 @@ install_postgres() {
   fi
 
   if command -v psql >/dev/null 2>&1; then
-    if PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-      -c 'SELECT version();' >/dev/null 2>&1; then
-      log "psql connectivity OK"
+    # Bare -U (no -h): relies on PGHOST + ~/.pgpass — MySQL-style UX
+    if env -u PGPASSWORD PGHOST=127.0.0.1 PGPORT=5432 \
+      psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c 'SELECT version();' >/dev/null 2>&1; then
+      log "psql connectivity OK (PGHOST + .pgpass, no -h)"
     else
       warn "psql could not connect yet"
     fi
