@@ -4,6 +4,7 @@
 #                       BACKGROUND (detached, logged; progress in `bak status`) so main.sh never waits on a
 #                       multi-GB download. Existing files are never overwritten; an empty claude-mem DB is moved aside.
 #   BACKUP_NO_SYSTEMD=1 skip enabling timers (containers, WSL without a user manager)
+#   BACKUP_PUSH_IN_VM=1 enable bak-push.timer even inside a VM (by default a VM never pushes to the remote)
 # Needs ~/.tokens/.restic_password. The remote (R2) is optional: without ~/.tokens/.restic_repository
 # the backups are local-only and `bak push` no-ops. Nothing here blocks on the network.
 
@@ -50,8 +51,13 @@ install_backup() {
     return 0
   fi
   if systemctl --user daemon-reload 2>/dev/null; then
-    systemctl --user enable --now bak-learnings.timer bak-works.timer bak-push.timer bak-maintenance.timer ||
-      warn "could not enable timers"
+    _timers="bak-learnings.timer bak-works.timer bak-push.timer bak-maintenance.timer"
+    if [ -z "${BACKUP_PUSH_IN_VM:-}" ] && command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet; then
+      _timers="bak-learnings.timer bak-works.timer bak-maintenance.timer"
+      log "virtual machine detected: bak-push.timer not enabled so a test VM cannot write to the real remote (BACKUP_PUSH_IN_VM=1 to override)"
+    fi
+    # shellcheck disable=SC2086
+    systemctl --user enable --now $_timers || warn "could not enable timers"
     log "timers: $(systemctl --user list-timers 'bak-*' --no-legend 2>/dev/null | wc -l) scheduled (bak status to check)"
   else
     warn "no systemd user manager here; schedule 'bak run learnings' hourly, 'bak run works' daily, 'bak push' every 15 min"

@@ -55,6 +55,7 @@ ok/skip/failed summary, exits non-zero if anything failed, and logs to `~/.local
 
 `bak run learnings|works` snapshots `.notes` dirs, claude-mem, Claude memory/plans (hourly) and `~/Works` + `~/Projects` + `~/Documents`
 without dependency dirs (daily). Local-first, then `bak push` copies to R2 in the background; see `bak --help`, modules `repos`/`backup`.
+Inside a VM the push timer is not enabled (so a test VM never writes to your real bucket); set `BACKUP_PUSH_IN_VM=1` to override, or `BACKUP_NO_SYSTEMD=1` to skip all timers.
 Nothing runs until `~/.tokens` has `restic_password`, `restic_repository`, `r2_access_key_id`, `r2_secret_access_key`.
 
 ## Test rig (`install/vm/`)
