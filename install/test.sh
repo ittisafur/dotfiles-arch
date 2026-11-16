@@ -270,6 +270,22 @@ if command -v cursor-agent >/dev/null 2>&1 || [ -x "$HOME/.local/bin/cursor-agen
 else
   bad "cmd missing: cursor-agent"
 fi
+if [ -x "$HOME/.local/bin/cursor-agent-clipboard-patch" ]; then
+  ok "cmd cursor-agent-clipboard-patch (executable)"
+elif command -v cursor-agent-clipboard-patch >/dev/null 2>&1; then
+  ok "cmd cursor-agent-clipboard-patch"
+else
+  bad "cmd missing or not executable: cursor-agent-clipboard-patch"
+fi
+if command -v cursor-agent >/dev/null 2>&1 || [ -x "$HOME/.local/bin/cursor-agent" ] || [ -x "$HOME/.local/bin/agent" ]; then
+  if _patch_out=$(cursor-agent-clipboard-patch 2>&1); then
+    ok "cursor-agent clipboard patch: $_patch_out"
+  else
+    bad "cursor-agent-clipboard-patch failed: $_patch_out"
+  fi
+else
+  warn "cursor-agent missing — skip clipboard patch check"
+fi
 if [ -f "$HOME/.config/omarchy/defaults/agent" ] && grep -qx cursor-agent "$HOME/.config/omarchy/defaults/agent"; then
   ok "default agent cursor-agent"
 else

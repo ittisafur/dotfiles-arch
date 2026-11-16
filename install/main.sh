@@ -6,6 +6,7 @@
 #   HERMES_DEFAULT=1 FORCE=1 ./install/main.sh   # set Omarchy default agent to hermes (else cursor-agent)
 #
 # Dedicated agent modules (same pattern as claude-mem):
+#   84-cursor-agent.sh     Linux clipboard image-paste patch for cursor-agent TUI
 #   85-claude-mem.sh       persistent memory
 #   86-hermes.sh           Hermes Agent full setup + config
 #   87-claude-plugins.sh   Claude Code workflow / LSP plugins
@@ -49,6 +50,7 @@ export DOTFILES_ROOT INSTALL_DIR
 . "$INSTALL_DIR/67-gcloud.sh"
 . "$INSTALL_DIR/70-bash.sh"
 . "$INSTALL_DIR/80-bengali.sh"
+. "$INSTALL_DIR/84-cursor-agent.sh"
 . "$INSTALL_DIR/85-claude-mem.sh"
 . "$INSTALL_DIR/86-hermes.sh"
 . "$INSTALL_DIR/87-claude-plugins.sh"
@@ -68,7 +70,7 @@ PATH="$HOME/.local/bin:$PATH"
 export PATH
 
 # Ordered module list. Critical modules abort the run when they fail.
-MODULES="deps dirs dotfiles hypr bar tokens apps trackers tailscale remote-wsl passwords devtools jupyter gcloud bash bengali claude-mem hermes claude-plugins claude-skills agent-skills postgres mysql repos backup virt"
+MODULES="deps dirs dotfiles hypr bar tokens apps trackers tailscale remote-wsl passwords devtools jupyter gcloud bash bengali cursor-agent claude-mem hermes claude-plugins claude-skills agent-skills postgres mysql repos backup virt"
 CRITICAL="deps dirs dotfiles"
 
 trap sudo_session_end EXIT

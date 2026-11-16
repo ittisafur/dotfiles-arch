@@ -1,0 +1,160 @@
+#!/bin/sh
+# Idempotent fix for cursor-agent Linux Ctrl+V image paste.
+# Upstream: execFile() defaults encoding to utf8, so wl-paste PNG bytes become
+# strings and Buffer.concat throws (silent ctrl-v-clipboard-image-miss).
+# See: forum.cursor.com/.../execfile-defaults-encoding-to-utf8
+# Re-run after: agent update / cursor-agent update
+#
+# Patches every discovered install (mise + ~/.local/share/cursor-agent) because
+# `cursor-agent` and `agent` can point at different trees.
+
+set -eu
+
+OLD='(0,s.execFile)(e,Array.from(t),{timeout:n,maxBuffer:52428800})'
+NEW='(0,s.execFile)(e,Array.from(t),{timeout:n,maxBuffer:52428800,encoding:"buffer"})'
+
+die() {
+  printf 'cursor-agent-clipboard-patch: %s\n' "$1" >&2
+  exit 1
+}
+
+# Print one absolute dist directory for a launcher binary, or nothing.
+dist_for_bin() {
+  _bin=$1
+  [ -e "$_bin" ] || return 0
+  _real=$(readlink -f "$_bin" 2>/dev/null || printf '%s\n' "$_bin")
+  _dir=$(CDPATH= cd -P -- "$(dirname "$_real")" && pwd)
+  case "$_dir" in
+    */dist-package|*/dist)
+      printf '%s\n' "$_dir"
+      return 0
+      ;;
+  esac
+  # Flat layout: launcher + *.index.js in the same directory (agent share tree).
+  if [ -f "$_dir/8869.index.js" ] || ls "$_dir"/*.index.js >/dev/null 2>&1; then
+    if grep -lFq 'wl-paste' "$_dir"/*.js 2>/dev/null | head -n1 >/dev/null; then
+      printf '%s\n' "$_dir"
+      return 0
+    fi
+  fi
+  case "$_dir" in
+    */bin)
+      _parent=$(CDPATH= cd -P -- "$_dir/.." && pwd)
+      for _cand in "$_parent/dist-package" "$_parent/dist"; do
+        [ -d "$_cand" ] && { printf '%s\n' "$_cand"; return 0; }
+      done
+      ;;
+  esac
+  _walk=$_dir
+  _i=0
+  while [ "$_i" -lt 4 ]; do
+    for _cand in "$_walk/dist-package" "$_walk/dist"; do
+      [ -d "$_cand" ] && { printf '%s\n' "$_cand"; return 0; }
+    done
+    # Flat version dir: .../versions/VERSION with JS beside cursor-agent
+    if [ -f "$_walk/cursor-agent" ] && ls "$_walk"/*.index.js >/dev/null 2>&1; then
+      printf '%s\n' "$_walk"
+      return 0
+    fi
+    _walk=$(CDPATH= cd -P -- "$_walk/.." && pwd) || break
+    _i=$((_i + 1))
+  done
+}
+
+collect_dists() {
+  _seen='|'
+  _add() {
+    _d=$1
+    [ -n "$_d" ] || return 0
+    [ -d "$_d" ] || return 0
+    case "$_seen" in
+      *"|$_d|"*) return 0 ;;
+    esac
+    _seen="${_seen}${_d}|"
+    printf '%s\n' "$_d"
+  }
+
+  for _name in cursor-agent agent; do
+    if command -v "$_name" >/dev/null 2>&1; then
+      _add "$(dist_for_bin "$(command -v "$_name")")"
+    fi
+  done
+  for _path in \
+    "$HOME/.local/bin/cursor-agent" \
+    "$HOME/.local/bin/agent" \
+    "$HOME/.local/share/cursor-agent/versions"/*/cursor-agent \
+    "$HOME/.local/share/mise/installs/cursor-agent/latest/bin/cursor-agent"
+  do
+    _add "$(dist_for_bin "$_path")"
+  done
+}
+
+find_target() {
+  _dist=$1
+  [ -d "$_dist" ] || return 1
+  for _f in "$_dist"/*.js; do
+    [ -f "$_f" ] || continue
+    grep -Fq 'wl-paste' "$_f" 2>/dev/null || continue
+    grep -Fq 'maxBuffer:52428800' "$_f" 2>/dev/null || continue
+    printf '%s\n' "$_f"
+    return 0
+  done
+  return 1
+}
+
+patch_one() {
+  _target=$1
+  if grep -Fq "$NEW" "$_target" 2>/dev/null; then
+    printf 'ok (already patched) file=%s\n' "$_target"
+    return 0
+  fi
+  if ! grep -Fq "$OLD" "$_target" 2>/dev/null; then
+    if grep -Fq 'encoding:"buffer"' "$_target" 2>/dev/null \
+      && grep -Fq 'maxBuffer:52428800' "$_target" 2>/dev/null; then
+      printf 'ok (encoding:buffer present) file=%s\n' "$_target"
+      return 0
+    fi
+    printf 'cursor-agent-clipboard-patch: pattern missing in %s (upstream changed?)\n' "$_target" >&2
+    return 1
+  fi
+  _tmp=$(mktemp)
+  python3 - "$_target" "$_tmp" <<'PY'
+import sys
+src, dst = sys.argv[1], sys.argv[2]
+old = '(0,s.execFile)(e,Array.from(t),{timeout:n,maxBuffer:52428800})'
+new = '(0,s.execFile)(e,Array.from(t),{timeout:n,maxBuffer:52428800,encoding:"buffer"})'
+text = open(src, "r", encoding="utf-8", errors="surrogateescape").read()
+if old not in text:
+    raise SystemExit("pattern missing at write time")
+open(dst, "w", encoding="utf-8", errors="surrogateescape").write(text.replace(old, new, 1))
+PY
+  cp -f "$_tmp" "$_target"
+  rm -f "$_tmp"
+  printf 'patched file=%s\n' "$_target"
+}
+
+VERSION=unknown
+if command -v cursor-agent >/dev/null 2>&1; then
+  VERSION=$(cursor-agent --version 2>/dev/null | head -n1 || true)
+elif command -v agent >/dev/null 2>&1; then
+  VERSION=$(agent --version 2>/dev/null | head -n1 || true)
+fi
+
+DISTS=$(collect_dists || true)
+[ -n "$DISTS" ] || die "cursor-agent not found (no dist trees)"
+
+FAIL=0
+COUNT=0
+printf 'version=%s\n' "$VERSION"
+for DIST in $DISTS; do
+  TARGET=$(find_target "$DIST") || {
+    printf 'cursor-agent-clipboard-patch: no clipboard helper under %s\n' "$DIST" >&2
+    FAIL=1
+    continue
+  }
+  COUNT=$((COUNT + 1))
+  patch_one "$TARGET" || FAIL=1
+done
+
+[ "$COUNT" -gt 0 ] || die "no clipboard helper JS found"
+[ "$FAIL" -eq 0 ] || exit 1

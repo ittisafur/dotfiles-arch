@@ -145,11 +145,14 @@ Postgres has no “LTS” brand — each major is supported ~5 years; **18.6** i
 
 Agent modules:
 
+- [`84-cursor-agent.sh`](84-cursor-agent.sh) — Linux Ctrl+V image-paste patch for cursor-agent TUI
 - [`85-claude-mem.sh`](85-claude-mem.sh) — memory worker
 - [`86-hermes.sh`](86-hermes.sh) — Hermes full setup
 - [`87-claude-plugins.sh`](87-claude-plugins.sh) — Claude Code plugins
 - [`88-claude-skills.sh`](88-claude-skills.sh) — Anthropic skill packs
 - [`89-agent-skills.sh`](89-agent-skills.sh) — skill symlinks across agents
+
+After `agent update` / `cursor-agent update`, re-run: `cursor-agent-clipboard-patch`
 
 ## Secrets (never in git)
 
