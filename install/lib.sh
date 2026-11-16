@@ -98,6 +98,10 @@ _aur_add() {
   # on first boot: retry twice before giving up.
   omarchy pkg aur add "$_pkg" && return 0
   warn "AUR install failed for $_pkg, retrying in 15s"
+  # Drop the cached sources: a partial download often fails the second checksum check
+  # against the same broken file in ~/.cache/yay (seen with postman-bin on the golden VM).
+  rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/yay/$_pkg" \
+    "${XDG_CACHE_HOME:-$HOME/.cache}/paru/$_pkg" 2>/dev/null || true
   sleep 15
   omarchy pkg aur add "$_pkg" && return 0
   warn "failed: $_pkg"

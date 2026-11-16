@@ -16,11 +16,16 @@ install_bengali() {
     log "OpenBangla present"
   else
     log "installing OpenBangla (fcitx5)"
-    if ! omarchy pkg aur add fcitx5-openbangla-git; then
+    # rustc has SIGSEGV'd under parallel AUR load on the golden VM; keep cargo light.
+    CARGO_BUILD_JOBS=1
+    export CARGO_BUILD_JOBS
+    _aur_add fcitx5-openbangla-git
+    if ! pacman -Q fcitx5-openbangla-git >/dev/null 2>&1 &&
+      ! pacman -Q openbangla-keyboard-git >/dev/null 2>&1; then
       warn "fcitx5-openbangla-git failed; trying openbangla-keyboard"
-      omarchy pkg aur add openbangla-keyboard || \
-        warn "OpenBangla AUR install failed"
+      _aur_add openbangla-keyboard
     fi
+    unset CARGO_BUILD_JOBS
   fi
 
   # Wayland: do not set GTK_IM_MODULE (use text-input-v3). Keep QT/X11 vars.
