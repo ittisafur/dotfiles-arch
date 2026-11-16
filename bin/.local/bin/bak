@@ -5,6 +5,7 @@
 #   bak init                          create the LOCAL repo; also the remote one when reachable
 #   bak run [learnings|works|browsers|tabs|media|all] [--dry-run]     stage 1: back up to the local repo (never uses the network)
 #   bak push                          stage 2: restic copy local -> R2 (retry+backoff, resumable, kill-safe, flock)
+#   bak report [--dry-run]            POST the sync status (per-set last run/rc, last push) to the boot worker; --dry-run prints the JSON only
 #   bak projects                      list project dirs auto-discovered outside the works roots (marker, size, git or not)
 #   bak status                        local snapshots, NOT-YET-PUSHED counts, last push age, background restore
 #   bak snapshots [--remote]
@@ -44,6 +45,9 @@
 #   BAK_PROJECT_DISCOVERY (0=off) BAK_PROJECT_DEPTH (4) BAK_PROJECT_MAX_GB (5) BAK_PROJECT_MARKERS (override, space separated
 #   names/globs) BAK_PROJECT_EXCLUDE (space separated extra path globs)
 #   BAK_REMOTE_MAX_UNUSED (25%) BAK_REMOTE_MAX_REPACK (1G) BAK_REMOTE_PRUNE_DAYS (30) BAK_CHECK_SUBSET (10%)
+# Status report: `bak push` ends with a best-effort POST of a SyncReport to https://boot.levantarlabs.com/sync/status (10 s max,
+# a failure is one warn line, silent without ~/.tokens/.boot, skipped inside a VM unless BAK_STATUS_IN_VM=1). The bearer token
+# goes via curl stdin config (never argv) and only to that exact host over https; BAK_STATUS_URL may change the path, not the host.
 # Secrets come from ~/.tokens/.restic_password .restic_repository .r2_access_key_id .r2_secret_access_key
 # (.restic_repository2). Values are never printed.
 
@@ -564,6 +568,46 @@ cmd_push() {
   return "$rc"
 }
 
+# ---------- status report (best effort, never fails or slows push) ----------
+
+STATUS_ORIGIN=https://boot.levantarlabs.com
+
+json_str() { # JSON-escape $1 (backslash, quote, control chars)
+  local s=$1
+  s=${s//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\n'/ }; s=${s//$'\r'/ }; s=${s//$'\t'/ }
+  printf '"%s"' "$s"
+}
+
+json_num() { # state file -> integer or null
+  local v; v=$(stamp "$1"); case $v in ''|*[!0-9]*) printf null ;; *) printf '%s' "$v" ;; esac
+}
+
+status_json() {
+  local t sep= sets=
+  for t in $ALL_TAGS; do
+    sets+="$sep\"$t\":{\"lastRunTs\":$(json_num "last-$t.ts"),\"lastRc\":$(json_num "last-$t.rc")}"; sep=,
+  done
+  printf '{"host":%s,"at":"%s","lastPushTs":%s,"sets":{%s},"client":"bak/1"}\n' \
+    "$(json_str "$BAK_HOST")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(json_num last-push.ts)" "$sets"
+}
+
+cmd_report() { # [--dry-run]; best effort: returns 0 on every failure
+  local dry=0 url=${BAK_STATUS_URL:-$STATUS_ORIGIN/sync/status} tok body code
+  [ "${1:-}" != --dry-run ] || dry=1
+  [ -z "${1:-}" ] || [ "$dry" = 1 ] || die "usage: bak report [--dry-run]"
+  if [ "$dry" = 1 ]; then status_json; return 0; fi
+  if [ "${BAK_STATUS_IN_VM:-}" != 1 ] && command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet; then return 0; fi
+  tok=$(tok boot); [ -n "$tok" ] || return 0
+  case $url in "$STATUS_ORIGIN"/*) ;; *) warn "status report skipped: BAK_STATUS_URL must be under $STATUS_ORIGIN/"; return 0 ;; esac
+  command -v curl >/dev/null 2>&1 || { warn "status report skipped: curl missing"; return 0; }
+  body=$(status_json)
+  code=$(printf 'header = "Authorization: Bearer %s"\n' "$tok" \
+    | curl -sS -K - --proto '=https' --max-time 10 -o /dev/null -w '%{http_code}' -X POST \
+        -H 'Content-Type: application/json' --data-binary "$body" "$url" 2>/dev/null) || code=000
+  [ "$code" = 200 ] || warn "status report not delivered (HTTP $code)"
+  return 0
+}
+
 # ---------- maintenance / retention ----------
 
 KEEP=(--keep-hourly 24 --keep-daily 14 --keep-weekly 8 --keep-monthly 24)
@@ -979,7 +1023,8 @@ main() {
   case $c in
     init) cmd_init ;;
     run) cmd_run "$@" ;;
-    push) cmd_push ;;
+    push) local prc=0; cmd_push || prc=$?; cmd_report || true; exit "$prc" ;;
+    report) cmd_report "$@" ;;
     projects) cmd_projects ;;
     status) cmd_status ;;
     snapshots) cmd_snapshots "$@" ;;
