@@ -633,6 +633,24 @@ if command -v systemd-analyze >/dev/null 2>&1; then
   fi
 fi
 
+# sync feature wiring (bar icon, sync-before-shutdown, menu override) reached by the one-liner via stow
+if [ -f "$HOME/.local/bin/sync-shutdown" ] || [ -L "$HOME/.local/bin/sync-shutdown" ]; then
+  ok "cmd sync-shutdown linked"
+else
+  bad "sync-shutdown not linked into ~/.local/bin (stow -R bin)"
+fi
+if [ -e "$HOME/.config/omarchy/extensions/omarchy-menu.jsonc" ] && \
+  grep -Fq 'sync-shutdown' "$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"; then
+  ok "omarchy menu routes shutdown/reboot through sync-shutdown"
+else
+  bad "omarchy-menu.jsonc override missing (stow omarchy)"
+fi
+if grep -Fq 'sync-status.sh' "$HOME/.config/omarchy/shell.json" 2>/dev/null; then
+  ok "bar has the sync status module"
+else
+  bad "shell.json has no sync module"
+fi
+
 if [ "$fail" -ne 0 ]; then
   printf '\n%s\n' "tests FAILED"
   exit 1
