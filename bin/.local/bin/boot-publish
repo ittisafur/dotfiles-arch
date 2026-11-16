@@ -1,0 +1,99 @@
+#!/bin/sh
+# boot-publish: publish install/bootstrap.sh to the boot worker so that
+#   curl -fsSL https://boot.levantarlabs.com | sh
+# serves the version in this repo. The script is stored in R2, not git: after ANY edit of
+# install/bootstrap.sh (and a commit) run this, or the one-liner stays stale.
+#
+#   boot-publish             checks, upload, then re-download and compare sha256
+#   boot-publish --check     compare served vs repo (no token needed); exit 1 when STALE
+#   boot-publish --dry-run   run all checks, do not upload
+#   boot-publish --force     upload even if already in sync / the file differs from HEAD
+#
+# Refuses: syntax errors, files over 512 KB (worker limit), uncommitted changes (unless --force).
+# Env: BOOT_URL (default https://boot.levantarlabs.com), DOTFILES_DIR (default ~/dotfiles),
+#      BOOT_SCRIPT (file to publish, default $DOTFILES_DIR/install/bootstrap.sh).
+# Token: ~/.tokens/.boot (sent via curl's stdin config, never in argv). Values are never printed.
+
+set -eu
+umask 077
+
+BOOT_URL=${BOOT_URL:-https://boot.levantarlabs.com}
+DOTFILES_DIR=${DOTFILES_DIR:-$HOME/dotfiles}
+SCRIPT=${BOOT_SCRIPT:-$DOTFILES_DIR/install/bootstrap.sh}
+MAX_BYTES=524288
+
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+log() { printf '%s\n' "$*"; }
+
+mode=publish
+force=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --check) mode=check; shift ;;
+    --dry-run) mode=dry; shift ;;
+    --force) force=1; shift ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown option: $1" ;;
+  esac
+done
+
+command -v curl >/dev/null 2>&1 || die "curl missing"
+command -v sha256sum >/dev/null 2>&1 || die "sha256sum missing"
+[ -r "$SCRIPT" ] || die "cannot read $SCRIPT"
+
+short() { printf '%s' "$1" | cut -c1-16; }
+local_sum=$(sha256sum "$SCRIPT" | cut -d' ' -f1)
+size=$(wc -c <"$SCRIPT" | tr -d ' ')
+
+served_sum() {
+  curl -fsSL -m 20 "$BOOT_URL/bootstrap.sh" | sha256sum | cut -d' ' -f1
+}
+
+if [ "$mode" = check ]; then
+  served=$(served_sum) || die "could not download $BOOT_URL/bootstrap.sh"
+  if [ "$served" = "$local_sum" ]; then
+    log "in sync: $BOOT_URL serves this repo's bootstrap.sh (sha256 $(short "$local_sum")...)"
+    exit 0
+  fi
+  log "STALE: served $(short "$served")... != repo $(short "$local_sum")... (run: boot-publish)"
+  exit 1
+fi
+
+sh -n "$SCRIPT" || die "syntax error in $SCRIPT"
+[ "$size" -le "$MAX_BYTES" ] || die "$SCRIPT is $size bytes (limit $MAX_BYTES)"
+
+if [ "$force" -eq 0 ] && [ -z "${BOOT_SCRIPT:-}" ]; then
+  if git -C "$DOTFILES_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git -C "$DOTFILES_DIR" diff --quiet HEAD -- install/bootstrap.sh \
+      || die "install/bootstrap.sh has uncommitted changes: commit first (or use --force)"
+  fi
+fi
+
+if [ "$mode" = dry ]; then
+  log "dry-run ok: would publish $size bytes sha256 $(short "$local_sum")... to $BOOT_URL/bootstrap.sh"
+  exit 0
+fi
+
+if [ "$force" -eq 0 ]; then
+  served=$(served_sum 2>/dev/null || true)
+  if [ "$served" = "$local_sum" ]; then
+    log "already published: nothing to do (sha256 $(short "$local_sum")...)"
+    exit 0
+  fi
+fi
+
+tokfile="$HOME/.tokens/.boot"
+[ -r "$tokfile" ] || die "no $tokfile (token-set boot)"
+
+tmpd=$(mktemp -d)
+trap 'rm -rf "$tmpd"' EXIT INT TERM
+
+code=$(printf 'header = "Authorization: Bearer %s"\n' "$(tr -d '\n' <"$tokfile")" \
+  | curl -sS -K - -o "$tmpd/resp" -w '%{http_code}' -X PUT -H 'Content-Type: text/x-shellscript' \
+      --data-binary @"$SCRIPT" "$BOOT_URL/bootstrap.sh") \
+  || die "upload failed (network?)"
+[ "$code" = "201" ] || die "upload rejected: HTTP $code"
+
+served=$(served_sum) || die "published, but could not re-download to verify"
+[ "$served" = "$local_sum" ] || die "published, but served sha256 $(short "$served")... != local $(short "$local_sum")..."
+log "published $size bytes to $BOOT_URL/bootstrap.sh (HTTP $code), verified sha256 $(short "$local_sum")..."

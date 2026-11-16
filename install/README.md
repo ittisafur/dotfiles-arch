@@ -43,6 +43,7 @@ curl -fsSL https://boot.levantarlabs.com | sh
 Asks for the sudo password and the secrets-bundle passphrase, restores `~/.tokens`, `~/.env` and the SSH key,
 clones this private repo with the GitHub token from the bundle, then runs `FORCE=1 ./install/main.sh` and `./install/test.sh`.
 Publish from a trusted machine with `secrets-export` (age-encrypted, passphrase only protects it, use 6+ random words).
+`bootstrap.sh` itself is served from R2 (not git): after editing and committing it, run `boot-publish` (checks, uploads, re-downloads and compares sha256); `boot-publish --check` tells whether the served copy is stale.
 Worker source: `~/Works/LevantarLabs/boot`.
 
 With `FORCE=1` (or `SUDO_NOPASSWD=1`) `main.sh` installs a **temporary** passwordless-sudo rule for the run and removes it on exit
