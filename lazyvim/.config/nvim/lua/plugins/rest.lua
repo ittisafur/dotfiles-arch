@@ -14,6 +14,8 @@ return {
           table.insert(opts.ensure_installed, "http")
         end,
       },
+      -- Optional UX dep; without it rest.nvim errors on first source about progress messages.
+      { "j-hui/fidget.nvim", opts = {} },
     },
     config = function()
       -- Configuration via vim.g.rest_nvim (no setup() needed)

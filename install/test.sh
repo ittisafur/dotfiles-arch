@@ -567,6 +567,16 @@ if [ -x "$HOME/.local/share/nvim/molten-venv/bin/jupyter" ] || [ -x "$HOME/.loca
 else
   bad "jupyter missing — run jupyter install module"
 fi
+if [ -x "$HOME/.local/share/nvim/molten-venv/bin/pip" ] || [ -x "$HOME/.local/share/nvim/molten-venv/bin/python" ]; then
+  ok "molten-venv pip/python for jupytext.nvim build"
+else
+  bad "molten-venv missing pip/python"
+fi
+if [ -d "$HOME/.local/share/nvim/lazy/lazy.nvim" ] || [ -d "$HOME/.local/share/nvim/lazy/LazyVim" ]; then
+  ok "nvim lazy plugin tree (headless sync)"
+else
+  bad "nvim lazy plugin tree missing — run nvim install module"
+fi
 if command -v bw >/dev/null 2>&1; then
   ok "cmd bw"
 else
@@ -600,7 +610,7 @@ fi
 
 # --- one-click / backup / VM rig (presence + syntax; behaviour is covered by install/vm) ---
 for _f in bin/.local/bin/secrets-export bin/.local/bin/secrets-import bin/.local/bin/bak bin/.local/bin/boot-publish bin/.local/bin/boot-otp-setup \
-  install/bootstrap.sh install/92-repos.sh install/93-backup.sh install/94-virt.sh \
+  install/bootstrap.sh install/66-jupyter.sh install/68-nvim.sh install/92-repos.sh install/93-backup.sh install/94-virt.sh \
   install/vm/run.sh install/vm/test-run.sh; do
   if [ -f "$DOTFILES_ROOT/$_f" ]; then
     if sh -n "$DOTFILES_ROOT/$_f" 2>/dev/null; then ok "script $_f (syntax)"; else bad "syntax error: $_f"; fi

@@ -79,7 +79,8 @@ Module `virt` sets up libvirt/qemu on the host.
 | `remote-wsl` | Client ed25519 key + `~/.ssh/config` Hosts `wsl`/`win`/`ittisafur` (User `itti`; override `REMOTE_WSL_HOST` / `REMOTE_WSL_USER`). WSL host setup: `install/wsl/` |
 | `passwords` | Bitwarden + 1Password (GUI and CLI) |
 | `devtools` | Docker, OpenJDK, Rust, Go, lazygit, lazydocker, **foot**, wget, **minikube** |
-| `jupyter` | Shared molten-venv (pynvim/jupytext/jupyterlab) + `~/.local/bin/jupyter` |
+| `jupyter` | Shared molten-venv (pynvim/jupytext/jupyterlab) + `~/.local/bin/jupyter` (+ `pip` shim for Lazy builds) |
+| `nvim` | Headless `Lazy! sync` + Mason `ensure_installed` so the first GUI open is quiet |
 | `gcloud` | Named configs + aliases (`gcloud-personal` / `hrh` / `rnd` / `hrh-support`) |
 | `bash` | Personal bash layer in `~/.bashrc` |
 | `bengali` | OpenBangla + fcitx5; `im-toggle` / `SUPER+SHIFT+I` |

@@ -18,6 +18,19 @@ install_jupyter() {
     pynvim jupyter ipykernel jupytext nbformat notebook jupyterlab \
     || die "molten-venv pip install failed"
 
+  # uv venvs often omit the pip console script; jupytext.nvim's build() calls bin/pip.
+  if [ ! -x "$MOLTEN_VENV/bin/pip" ]; then
+    uv pip install --python "$MOLTEN_VENV/bin/python" pip >/dev/null 2>&1 || true
+  fi
+  if [ ! -x "$MOLTEN_VENV/bin/pip" ]; then
+    cat >"$MOLTEN_VENV/bin/pip" <<'EOF'
+#!/bin/sh
+exec "$(CDPATH= cd -P -- "$(dirname "$0")" && pwd)/python" -m pip "$@"
+EOF
+    chmod +x "$MOLTEN_VENV/bin/pip"
+    log "wrote molten-venv pip shim"
+  fi
+
   "$MOLTEN_VENV/bin/python" -m ipykernel install \
     --user --name python3 --display-name "Python 3 (molten)" \
     >/dev/null 2>&1 \

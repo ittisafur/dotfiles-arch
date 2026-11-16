@@ -140,8 +140,11 @@ return {
     "GCBallesteros/jupytext.nvim",
     lazy = false,
     build = function()
-      local pip = vim.fn.expand("~/.local/share/nvim/molten-venv/bin/pip")
-      vim.fn.system({ pip, "install", "--upgrade", "jupytext", "-q" })
+      -- uv venvs often lack bin/pip; prefer python -m pip (install/66-jupyter.sh also ships a shim).
+      local python = vim.fn.expand("~/.local/share/nvim/molten-venv/bin/python")
+      if vim.fn.executable(python) == 1 then
+        vim.fn.system({ python, "-m", "pip", "install", "--upgrade", "jupytext", "-q" })
+      end
     end,
     config = function()
       vim.api.nvim_create_autocmd("BufReadCmd", {
