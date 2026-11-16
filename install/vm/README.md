@@ -51,7 +51,7 @@ virsh -c qemu:///system snapshot-create-as omarchy-golden fresh --live      # sn
 GOLDEN=omarchy-golden VM_USER=tester install/vm/test-golden.sh              # revert -> ssh -> main.sh + test.sh
 ```
 
-`create-golden.sh` / `test-golden.sh` were written and syntax-checked but not run (no libvirtd, no ISO here).
+`create-golden.sh` / `setup-host.sh` default to `$HOME/Downloads/omarchy.iso`. The verified ISO (`omarchy-4.5.0-x86.iso`, GPG-checked against `omarchy-keyring`) lives only in the libvirt pool `default`; to re-create the VM use `OMARCHY_ISO=/var/lib/libvirt/images/omarchy-4.5.0-x86.iso` or download a fresh one and verify it with the `.sig`.
 
 ## Findings (2026-11-16)
 
