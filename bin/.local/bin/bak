@@ -5,6 +5,7 @@
 #   bak init                          create the LOCAL repo; also the remote one when reachable
 #   bak run [learnings|works|all] [--dry-run]     stage 1: back up to the local repo (never uses the network)
 #   bak push                          stage 2: restic copy local -> R2 (retry+backoff, resumable, kill-safe, flock)
+#   bak projects                      list project dirs auto-discovered outside the works roots (marker, size, git or not)
 #   bak status                        local snapshots, NOT-YET-PUSHED counts, last push age, background restore
 #   bak snapshots [--remote]
 #   bak check [--remote] [--quick]    local: structure + 10% data. remote: structure only (data reads cost on IA)
@@ -17,13 +18,19 @@
 #   bak r2-setup [--apply]            Cloudflare bucket + 90-day Infrequent Access rule (dry-run by default)
 #
 # Tags: learnings (hourly) = every .notes dir, claude-mem (SQLite-safe copy), ~/.claude memory/plans, agent-skills
-#       works     (daily)  = ~/Works ~/Projects ~/Documents ~/dotfiles incl. .git, minus dependency dirs
+#       works     (daily)  = ~/Works ~/Projects ~/Documents ~/dotfiles incl. .git, minus dependency dirs, PLUS every
+#                            project dir found under $HOME outside those roots (git or not; see `bak projects`). A project
+#                            is a dir directly holding .git, package.json, pyproject.toml, Cargo.toml, go.mod, Makefile,
+#                            Dockerfile, .notes ... Topmost only; skipped if > BAK_PROJECT_MAX_GB after dependency excludes.
+#                            Final list: <state>/projects.list. `bak adopt works` restores them to their original paths.
 #
 # Config: env or ~/.config/backup/bak.env (BAK_* KEY=VALUE lines; the environment wins):
 #   BAK_LOCAL_REPO (default <state>/local)  BAK_REPOSITORY (remote, else token restic_repository)  BAK_REPOSITORY2
 #   BAK_LIMIT_UPLOAD (KiB/s, default 2048, 0=off)  BAK_LIMIT_DOWNLOAD  BAK_PUSH_RETRIES (3)  BAK_PUSH_BACKOFF (30s)
 #   BAK_PUSH_ALERT_HOURS (24)  BAK_PUSH_TIMEOUT (21600s)  BAK_CONNECT_TIMEOUT (5s)  BAK_SOURCE=local|remote
 #   BAK_TOKENS_DIR BAK_STATE_DIR BAK_EXCLUDES BAK_CLAUDE_MEM_DIR BAK_WORKS_ROOTS BAK_NOTES_ROOT BAK_HOST
+#   BAK_PROJECT_DISCOVERY (0=off) BAK_PROJECT_DEPTH (4) BAK_PROJECT_MAX_GB (5) BAK_PROJECT_MARKERS (override, space separated
+#   names/globs) BAK_PROJECT_EXCLUDE (space separated extra path globs)
 #   BAK_REMOTE_MAX_UNUSED (25%) BAK_REMOTE_MAX_REPACK (1G) BAK_REMOTE_PRUNE_DAYS (30) BAK_CHECK_SUBSET (10%)
 # Secrets come from ~/.tokens/.restic_password .restic_repository .r2_access_key_id .r2_secret_access_key
 # (.restic_repository2). Values are never printed.
@@ -254,6 +261,73 @@ stage_claude_mem() {
   rm -rf "$STAGING"; mv "$new" "$STAGING"
 }
 
+# ---------- project discovery (works) ----------
+
+PROJECT_MARKERS_DEFAULT=".git package.json pyproject.toml requirements.txt setup.py Cargo.toml go.mod composer.json pom.xml build.gradle build.gradle.kts Gemfile mix.exs pubspec.yaml CMakeLists.txt Makefile *.sln deno.json wrangler.toml wrangler.jsonc Dockerfile .notes"
+# dirs never searched (dependency/cache/app data) on top of every slash-free entry of excludes.txt
+PROJECT_PRUNE_DEFAULT="node_modules vendor target .venv venv dist build __pycache__ .cache .local .config .npm .cargo .rustup .mozilla .var snap Downloads .Trash Trash"
+
+discover_projects() { # prints "path<TAB>marker<TAB>size_kb" for project dirs under $HOME outside WORKS_ROOTS; warnings on stderr
+  [ "${BAK_PROJECT_DISCOVERY:-1}" = 0 ] && return 0
+  local depth=${BAK_PROJECT_DEPTH:-4} maxgb=${BAK_PROJECT_MAX_GB:-5} markers=${BAK_PROJECT_MARKERS:-$PROJECT_MARKERS_DEFAULT}
+  local home; home=$(readlink -f -- "$HOME")
+  local state; state=$(readlink -m -- "$STATE_DIR")
+  local -a prune=() mk=() dux=() roots=() pat
+  local n ex f
+  for n in $PROJECT_PRUNE_DEFAULT; do prune+=(-name "$n" -o); done
+  f=$(excludes_file)
+  while IFS= read -r ex; do
+    case $ex in ''|'#'*|*/*) continue ;; esac
+    prune+=(-name "$ex" -o); dux+=(--exclude="$ex")
+  done <"$f"
+  for n in $PROJECT_PRUNE_DEFAULT; do dux+=(--exclude="$n"); done
+  # roots (works roots are covered whole) are not searched
+  for n in $WORKS_ROOTS; do roots+=("$(readlink -m -- "$n")"); prune+=(-path "$(readlink -m -- "$n")" -o); done
+  prune+=(-path "$state" -o)
+  for n in $markers; do [ "${#mk[@]}" -gt 0 ] && mk+=(-o); mk+=(-name "$n"); done
+  [ "${#mk[@]}" -gt 0 ] || return 0
+  # pass 1: every marker hit -> its parent dir (pruned dirs are never entered; a hit .git/.notes dir is not entered either)
+  local -a cand=() kept=() keptm=()
+  local path marker dir r k skip kb
+  while IFS= read -r -d '' path; do
+    dir=${path%/*}; marker=${path##*/}
+    [ -n "$dir" ] || continue
+    cand+=("$dir"$'\t'"$marker")
+  done < <(find "$home" -xdev -maxdepth "$((depth + 1))" \( -type d \( "${prune[@]}" -false \) -prune \) -o \
+             \( \( "${mk[@]}" \) -print0 \( -type d -prune -o -true \) \) 2>/dev/null || true)
+  # pass 2: topmost only, filters, size guard
+  while IFS=$'\t' read -r -d $'\n' dir marker; do
+    [ "$dir" = "$home" ] && continue
+    case $dir in "$state"|"$state"/*) continue ;; esac
+    skip=0
+    for r in "${roots[@]}"; do
+      case $dir in "$r"|"$r"/*) skip=1 ;; esac
+      case $r in "$dir"/*) skip=1 ;; esac
+    done
+    for pat in ${BAK_PROJECT_EXCLUDE:-}; do case $dir in $pat) skip=1 ;; esac; done
+    for k in "${kept[@]}"; do case $dir in "$k"/*) skip=1 ;; esac; done
+    [ "$skip" = 1 ] && continue
+    # approximation: du with the same slash-free excludes (-x: one filesystem); apparent size of what restic will read
+    kb=$(du -skx "${dux[@]}" -- "$dir" 2>/dev/null | awk '{print $1}') || kb=0
+    kb=${kb:-0}
+    if [ "$kb" -gt $(( maxgb * 1024 * 1024 )) ]; then
+      warn "project $dir skipped: $((kb / 1024)) MB > BAK_PROJECT_MAX_GB=$maxgb"
+      kept+=("$dir"); continue    # still topmost: its children must not be backed up on their own either
+    fi
+    kept+=("$dir"); printf '%s\t%s\t%s\n' "$dir" "$marker" "$kb"
+  done < <(printf '%s\n' "${cand[@]}" | LC_ALL=C sort -t$'\t' -k1,1 -k2,2 -u | LC_ALL=C sort -t$'\t' -k1,1 -u)
+}
+
+cmd_projects() {
+  local dir marker kb g n=0
+  printf '%-56s %-16s %9s  %s\n' PATH MARKER SIZE GIT
+  while IFS=$'\t' read -r dir marker kb; do
+    n=$((n+1)); g=no; git_tree_of "$dir" >/dev/null 2>&1 && g=yes
+    printf '%-56s %-16s %7sMB  %s\n' "${dir/#$HOME/~}" "$marker" "$((kb / 1024))" "$g"
+  done < <(discover_projects)
+  say "$n discovered project dir(s) outside the works roots ($WORKS_ROOTS)"
+}
+
 # ---------- stage 1: local backup ----------
 
 backup_tag() { # tag dry-run(0/1)  — runs against the LOCAL repo only
@@ -282,6 +356,14 @@ backup_tag() { # tag dry-run(0/1)  — runs against the LOCAL repo only
       local -a roots=()
       for p in $WORKS_ROOTS; do [ -d "$p" ] && roots+=("$p"); done
       [ "${#roots[@]}" -gt 0 ] || die "no works roots exist"
+      local nr=${#roots[@]} d m k
+      while IFS=$'\t' read -r d m k; do [ -n "$d" ] && roots+=("$d"); done < <(discover_projects)
+      say "works: $nr roots + $(( ${#roots[@]} - nr )) discovered project dirs"
+      if [ "$dry" = 1 ]; then
+        [ "${#roots[@]}" -le "$nr" ] || printf 'discovered: %s\n' "${roots[@]:$nr}"
+      else
+        printf '%s\n' "${roots[@]}" >"$STATE_DIR/projects.list.new" && mv "$STATE_DIR/projects.list.new" "$STATE_DIR/projects.list"
+      fi
       restic "${args[@]}" "${roots[@]}" || rc=$?
       ;;
     *) die "unknown tag: $tag" ;;
@@ -567,6 +649,12 @@ cmd_status() {
   done < <(for p in $WORKS_ROOTS; do [ -d "$p" ] && find "$p" -maxdepth 5 \( -name node_modules -o -name vendor -o -name target -o -name python_modules \) -prune -o -type d -name .git -print0 2>/dev/null; done)
   [ "$seen" = 0 ] && say "  (none)"
   say "  (covered by the 'works' backup either way; this is about git history)"
+  local pd pm pk pn=0
+  while IFS=$'\t' read -r pd pm pk; do
+    git_tree_of "$pd" >/dev/null 2>&1 && continue
+    [ "$pn" = 0 ] && say "non-git projects outside the work roots:"
+    pn=1; printf '  %-60s %s\n' "${pd/#$HOME/~}" "covered by works backup, no git history"
+  done < <(discover_projects 2>/dev/null)
   return "$stale"
 }
 
@@ -769,6 +857,7 @@ main() {
     init) cmd_init ;;
     run) cmd_run "$@" ;;
     push) cmd_push ;;
+    projects) cmd_projects ;;
     status) cmd_status ;;
     snapshots) cmd_snapshots "$@" ;;
     check) cmd_check "$@" ;;
