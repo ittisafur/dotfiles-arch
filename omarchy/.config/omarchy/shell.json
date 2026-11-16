@@ -48,6 +48,14 @@
           "type": "command"
         },
         {
+          "id": "sync",
+          "type": "command",
+          "exec": "~/.config/omarchy/bar/scripts/sync-status.sh",
+          "interval": 10,
+          "onClick": "~/.config/omarchy/bar/scripts/sync-now.sh",
+          "onRightClick": "omarchy-launch-or-focus-tui bak status"
+        },
+        {
           "id": "omarchy.tailscale"
         },
         {

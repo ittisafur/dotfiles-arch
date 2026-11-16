@@ -13,7 +13,7 @@ install_bar() {
     die "missing $_scripts — omarchy bar scripts not linked"
   fi
 
-  for _s in cpu-status.sh ram-status.sh warp-status.sh warp-toggle.sh; do
+  for _s in cpu-status.sh ram-status.sh warp-status.sh warp-toggle.sh sync-status.sh sync-now.sh; do
     if [ ! -e "$_scripts/$_s" ]; then
       die "missing bar script: $_scripts/$_s"
     fi
