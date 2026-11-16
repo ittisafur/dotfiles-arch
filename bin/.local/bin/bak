@@ -713,8 +713,17 @@ adopt_once() { # one restore+merge attempt; run in a subshell (die only ends the
   pick_source "$tag"
   local -a f=(--tag "$tag"); [ -n "${BAK_RESTORE_HOST:-}" ] && f+=(--host "$BAK_RESTORE_HOST")
   restic restore latest "${f[@]}" --target "$tmp" || die "restore failed"
-  marker=$(find "$tmp" -maxdepth 12 -type f -path '*/staging/meta/home' -print -quit)   # any BAK_STATE_DIR
-  if [ -n "$marker" ]; then old=$(head -n1 "$marker")
+  # The marker is only trusted at the exact state-dir path of the backed-up home ($tmp/<top>/<name>/.local/state/bak/...),
+  # never at an arbitrary */staging/meta/home inside a restored project (a cloned repo could plant one).
+  marker=$(find "$tmp" -maxdepth 8 -type f -path "$tmp/*/*/.local/state/bak/staging/meta/home" -print -quit)
+  if [ -n "$marker" ]; then
+    old=$(head -n1 "$marker")
+    case $old in
+      /[A-Za-z0-9._-]*/[A-Za-z0-9._-]*) ;;
+      *) die "untrusted marker (not a /top/name home path)" ;;
+    esac
+    case $old in */../*|*/..|*/./*|*/.|*//*|*/) die "untrusted marker (odd path)" ;; esac
+    [ "$marker" = "$tmp$old/.local/state/bak/staging/meta/home" ] || die "marker is not inside the home it names"
   elif [ -n "${BAK_OLD_HOME:-}" ]; then old=$BAK_OLD_HOME
   else
     c=$(find "$tmp/home" -mindepth 1 -maxdepth 1 -type d 2>/dev/null || true)
