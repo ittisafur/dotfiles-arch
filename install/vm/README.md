@@ -52,6 +52,8 @@ install/vm/create-golden.sh         # virt-install Spice + vdagent/qemu-ga chann
 virsh -c qemu:///system snapshot-create-as omarchy-golden fresh --live      # snapshot while RUNNING (no LUKS prompt on revert)
 
 GOLDEN=omarchy-golden VM_USER=tester install/vm/test-golden.sh              # revert -> ssh -> main.sh + test.sh
+# After a one-liner with BACKUP_ADOPT (browsers/tabs/keyring), on the guest:
+sh install/vm/check-browser-restore.sh /tmp/browser-restore-out   # RESULT=pass|fail; keyring password caveat is WARN-only
 ```
 
 `create-golden.sh` / `setup-host.sh` default to `$HOME/Downloads/omarchy.iso`. The verified ISO (`omarchy-4.5.0-x86.iso`, GPG-checked against `omarchy-keyring`) lives only in the libvirt pool `default`; to re-create the VM use `OMARCHY_ISO=/var/lib/libvirt/images/omarchy-4.5.0-x86.iso` or download a fresh one and verify it with the `.sig`.

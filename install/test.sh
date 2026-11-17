@@ -632,6 +632,43 @@ if command -v systemd-analyze >/dev/null 2>&1; then
     warn "bak systemd units did not verify (check systemd-analyze --user verify)"
   fi
 fi
+if [ -f "$DOTFILES_ROOT/systemd/.config/systemd/user/bak-shutdown-push.service" ] && \
+  grep -Fq 'shutdown-push' "$DOTFILES_ROOT/systemd/.config/systemd/user/bak-shutdown-push.service"; then
+  ok "bak-shutdown-push.service present"
+else
+  bad "bak-shutdown-push.service missing"
+fi
+if grep -Eq '"\$BAK" changed|\$BAK changed' "$DOTFILES_ROOT/bin/.local/bin/sync-shutdown" && \
+  grep -Fq 'BAK_PUSH_DEFER_BYTES' "$DOTFILES_ROOT/bin/.local/bin/sync-shutdown" && \
+  grep -Fq 'pending-bytes' "$DOTFILES_ROOT/bin/.local/bin/sync-shutdown" && \
+  ! grep -Eq 'bak run all|"\$BAK" run all' "$DOTFILES_ROOT/bin/.local/bin/sync-shutdown"; then
+  ok "sync-shutdown uses change scan + defer (no blind bak run all)"
+else
+  bad "sync-shutdown missing changed/defer policy"
+fi
+if grep -Fq 'sync-shutdown.log' "$DOTFILES_ROOT/bin/.local/bin/sync-shutdown" && \
+  grep -Fq '>>"$LOG"' "$DOTFILES_ROOT/bin/.local/bin/sync-shutdown" && \
+  grep -Fq 'Tracing sync-shutdown' "$DOTFILES_ROOT/install/README.md"; then
+  ok "sync-shutdown durable log + README agent recipe"
+else
+  bad "sync-shutdown log file wiring or README recipe missing"
+fi
+if grep -Fq 'cmd_changed' "$DOTFILES_ROOT/bin/.local/bin/bak" && \
+  grep -Fq 'cmd_pending_bytes' "$DOTFILES_ROOT/bin/.local/bin/bak" && \
+  grep -Fq 'cmd_shutdown_push' "$DOTFILES_ROOT/bin/.local/bin/bak"; then
+  ok "bak has changed/pending-bytes/shutdown-push"
+else
+  bad "bak missing changed/pending-bytes/shutdown-push helpers"
+fi
+if [ -f "$DOTFILES_ROOT/install/vm/check-browser-restore.sh" ]; then
+  if sh -n "$DOTFILES_ROOT/install/vm/check-browser-restore.sh" 2>/dev/null; then
+    ok "script install/vm/check-browser-restore.sh (syntax)"
+  else
+    bad "syntax error: install/vm/check-browser-restore.sh"
+  fi
+else
+  bad "missing: install/vm/check-browser-restore.sh"
+fi
 
 # sync feature wiring (bar icon, sync-before-shutdown, menu override) reached by the one-liner via stow
 if [ -f "$HOME/.local/bin/sync-shutdown" ] || [ -L "$HOME/.local/bin/sync-shutdown" ]; then

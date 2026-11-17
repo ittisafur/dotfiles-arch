@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
-# sync-shutdown — close the apps, snapshot everything with bak, push to R2 if online (bounded), then power off.
+# sync-shutdown — close the apps, snapshot only what changed, push to R2 if small, then power off.
 #
 #   sync-shutdown [poweroff|reboot]     default poweroff; detaches itself (survives closing the terminal/menu)
 #
 #   SYNC_SHUTDOWN_DEADLINE=300   seconds allowed for snapshots + push; past it the machine powers off anyway
 #   SYNC_SHUTDOWN_DRY=1          print every step, close/stop nothing
 #   SYNC_SHUTDOWN_SYNC_ONLY=1    really snapshot + push, but close no windows and do not power off (test)
+#   BAK_PUSH_DEFER_BYTES=838860800   if pending upload estimate exceeds this (800 MiB), skip blocking push
 #
-# Order: 1) close all windows (browsers exit cleanly, so `bak run browsers` can copy their profiles and last tabs)
-# 2) bak run all (local, fast) 3) bak push (R2; no-ops offline) 4) systemctl poweroff|reboot.
-# Sync trouble NEVER blocks the shutdown: it is logged to <state>/sync-shutdown.log and shown as a notification.
+# Trace log (append-only, always on disk — use this after a shutdown/reboot):
+#   ~/.local/state/bak/sync-shutdown.log   (override dir with BAK_STATE_DIR)
+# Agents / Claude Code: see install/README.md "Tracing sync-shutdown" and .notes/DIRECTIVES.md.
+#
+# Order: 1) close windows (browsers exit cleanly) 2) quick change scan 3) bak run dirty tags only
+# 4) if pending-bytes <= defer limit and time remains, bak push; else defer to bak-push.timer
+# 5) systemctl poweroff|reboot. Sync trouble NEVER blocks shutdown.
 set -u
 ACTION=poweroff; RUN=0
 for a in "$@"; do
@@ -20,32 +25,47 @@ DRY=${SYNC_SHUTDOWN_DRY:-}
 SYNC_ONLY=${SYNC_SHUTDOWN_SYNC_ONLY:-}
 BAK=${BAK_BIN:-$HOME/.local/bin/bak}
 STATE=${BAK_STATE_DIR:-$HOME/.local/state/bak}
+DEFER=${BAK_PUSH_DEFER_BYTES:-838860800}
 LOG=$STATE/sync-shutdown.log
 mkdir -p "$STATE"
 
 if [ "$RUN" = 0 ]; then
-  [ -z "$DRY" ] || exec "$0" "$ACTION" --run
+  # DRY / SYNC_ONLY stay in the foreground (test paths); real menu/terminal use detaches
+  [ -z "$DRY$SYNC_ONLY" ] || exec "$0" "$ACTION" --run
   # detach from the menu/terminal that started us: closing windows must not kill this script
-  exec systemd-run --user --collect --quiet --unit="sync-shutdown-$(date +%s)" \
+  exec systemd-run --user --collect --quiet --unit="sync-shutdown-$(date +%s)-$RANDOM" \
     --property=RuntimeMaxSec=$((DEADLINE + 180)) --setenv=PATH --setenv=HYPRLAND_INSTANCE_SIGNATURE --setenv=OMARCHY_PATH \
-    --setenv=SYNC_SHUTDOWN_DEADLINE="$DEADLINE" "$0" "$ACTION" --run
+    --setenv=SYNC_SHUTDOWN_DEADLINE="$DEADLINE" --setenv=BAK_PUSH_DEFER_BYTES="$DEFER" \
+    --setenv=SYNC_SHUTDOWN_SYNC_ONLY --setenv=SYNC_SHUTDOWN_DRY --setenv=BAK_BIN --setenv=BAK_STATE_DIR \
+    "$0" "$ACTION" --run
 fi
 
+# Every status line and every bak/timeout child stdout+stderr is appended here so a reboot still leaves a trail.
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*" | tee -a "$LOG" >&2; }
 note() { # title body [urgency]
   if command -v omarchy-notification-send >/dev/null 2>&1; then omarchy-notification-send ${3:+-u "$3"} "$1" "$2" 2>/dev/null || true
   else notify-send ${3:+-u "$3"} -a bak "$1" "$2" 2>/dev/null || true; fi
 }
-run() { # a command that is only echoed in dry mode
+run() { # echo-only in DRY; otherwise run and append child output to $LOG
   if [ -n "$DRY" ]; then log "DRY: $*"; return 0; fi
-  "$@"
+  log "+ $*"
+  local r=0
+  # shellcheck disable=SC2090
+  "$@" >>"$LOG" 2>&1 || r=$?
+  log "finished rc=$r: $*"
+  return "$r"
 }
-left() { local l=$((DEADLINE - ($(date +%s) - T0))); [ "$l" -gt 5 ] && echo "$l" || echo 5; }
+# Remaining seconds; 0 when the soft deadline has passed (do not invent a 5s floor that still starts bak).
+left() { local l=$((DEADLINE - ($(date +%s) - T0))); [ "$l" -gt 0 ] && echo "$l" || echo 0; }
 browsers_up() { for p in chrome chromium brave vivaldi-bin msedge firefox; do pgrep -x "$p" >/dev/null 2>&1 && return 0; done; return 1; }
 
 T0=$(date +%s)
-log "sync-shutdown $ACTION: start (deadline ${DEADLINE}s${DRY:+, DRY})"
-note "Syncing before ${ACTION}" "Backing up and pushing to R2 (max ${DEADLINE}s)"
+{
+  printf '\n======== sync-shutdown %s pid=%s host=%s ========\n' "$(date '+%F %T')" "$$" "$(hostname 2>/dev/null || echo unknown)"
+  printf 'log_file=%s\n' "$LOG"
+} >>"$LOG"
+log "sync-shutdown $ACTION: start (deadline ${DEADLINE}s, defer>${DEFER}B${DRY:+, DRY}${SYNC_ONLY:+, SYNC_ONLY}) log=$LOG"
+note "Syncing before ${ACTION}" "Quick scan, then backup/push if needed (max ${DEADLINE}s). Log: $LOG"
 
 # 1) close apps so browser profiles/sessions are flushed
 if [ -z "$SYNC_ONLY" ] && command -v omarchy-hyprland-window-close-all >/dev/null 2>&1; then
@@ -56,16 +76,65 @@ if [ -z "$DRY" ] && [ -z "$SYNC_ONLY" ]; then
   browsers_up && log "a browser is still running: its profile will be skipped (tabs set still saved)"
 fi
 
-# 2) local snapshots, 3) push
 rc=0
-run timeout "$(left)" "$BAK" run all || { rc=$?; log "bak run all rc=$rc"; }
-run timeout "$(left)" "$BAK" push || { rc=$?; log "bak push rc=$rc"; }
-if [ -z "$DRY" ]; then
-  log "$("$BAK" status 2>&1 | grep -E 'last successful push|not yet pushed: [1-9]' | tr '\n' ';')"
+pending=0
+dirty=
+
+# 2) quick change scan + pending size
+if [ -n "$DRY" ]; then
+  log "DRY: $BAK changed"
+  dirty=$("$BAK" changed 2>/dev/null || true)
+  log "DRY: dirty=[${dirty:-}]"
+  pending=$("$BAK" pending-bytes 2>/dev/null || echo 0)
+  log "DRY: pending-bytes=$pending"
+else
+  dirty=$("$BAK" changed 2>/dev/null || true)
+  pending=$("$BAK" pending-bytes 2>/dev/null || echo 0)
+  pending=${pending:-0}
+  log "scan: dirty=[${dirty:-}] pending-bytes=$pending"
 fi
 
-# 4) power off, always
+if [ -z "$dirty" ] && [ "${pending:-0}" -eq 0 ]; then
+  log "nothing to sync; powering off"
+  note "Already synced" "No local changes and nothing pending on R2"
+else
+  # 3) local snapshots for dirty tags only
+  if [ -n "$dirty" ]; then
+    L=$(left)
+    if [ "$L" -lt 10 ]; then
+      log "skip bak run: only ${L}s left"
+      rc=1
+    else
+      # shellcheck disable=SC2086
+      run timeout "${L}s" "$BAK" run $dirty || { rc=$?; log "bak run $dirty rc=$rc"; }
+    fi
+  fi
+
+  # 4) push or defer
+  if [ -z "$DRY" ]; then
+    pending=$("$BAK" pending-bytes 2>/dev/null || echo 0)
+    pending=${pending:-0}
+  fi
+  L=$(left)
+  if [ "${pending:-0}" -eq 0 ]; then
+    log "nothing pending to push"
+  elif [ "${pending:-0}" -gt "$DEFER" ]; then
+    log "deferring push: ${pending} bytes > ${DEFER} (bak-push.timer will upload later)"
+    note "Large sync deferred" "$(( pending / 1048576 )) MiB pending; uploading in background later" normal
+  elif [ "$L" -lt 30 ]; then
+    log "skip bak push: only ${L}s left (pending ${pending} bytes)"
+    rc=1
+  else
+    run timeout "${L}s" "$BAK" push || { rc=$?; log "bak push rc=$rc"; }
+  fi
+
+  if [ -z "$DRY" ]; then
+    log "$("$BAK" status 2>&1 | grep -E 'last successful push|not yet pushed: [1-9]' | tr '\n' ';')"
+  fi
+fi
+
+# 5) power off, always
 if [ "$rc" -ne 0 ]; then note "Sync problem" "see $LOG; shutting down anyway" critical; fi
-log "powering off via systemctl $ACTION after $(( $(date +%s) - T0 ))s"
+log "powering off via systemctl $ACTION after $(( $(date +%s) - T0 ))s (full log: $LOG)"
 if [ -n "$SYNC_ONLY" ]; then log "SYNC_ONLY: not powering off"; exit "$rc"; fi
 run systemctl "$ACTION" --no-wall

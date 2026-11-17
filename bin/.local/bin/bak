@@ -3,8 +3,11 @@
 # `push` copies to R2 whenever the network allows and silently no-ops when it does not.
 #
 #   bak init                          create the LOCAL repo; also the remote one when reachable
-#   bak run [learnings|works|browsers|tabs|media|all] [--dry-run]     stage 1: back up to the local repo (never uses the network)
+#   bak run [learnings|works|browsers|tabs|media|all]... [--dry-run]  stage 1: back up to the local repo (never uses the network); multiple tags ok
 #   bak push                          stage 2: restic copy local -> R2 (retry+backoff, resumable, kill-safe, flock)
+#   bak changed                       print space-separated tags whose sources look newer than last-$tag.ts (cheap; no restic dry-run)
+#   bak pending-bytes                 sum data_added_packed (else data_added) for local snapshots not yet in pushed.ids
+#   bak shutdown-push                 best-effort: push only if pending-bytes <= BAK_PUSH_DEFER_BYTES (default 800 MiB), else skip (for ExecStop)
 #   bak report [--dry-run]            POST the sync status (per-set last run/rc, last push) to the boot worker; --dry-run prints the JSON only
 #   bak projects                      list project dirs auto-discovered outside the works roots (marker, size, git or not)
 #   bak status                        local snapshots, NOT-YET-PUSHED counts, last push age, background restore
@@ -45,6 +48,8 @@
 #   BAK_PROJECT_DISCOVERY (0=off) BAK_PROJECT_DEPTH (4) BAK_PROJECT_MAX_GB (5) BAK_PROJECT_MARKERS (override, space separated
 #   names/globs) BAK_PROJECT_EXCLUDE (space separated extra path globs)
 #   BAK_REMOTE_MAX_UNUSED (25%) BAK_REMOTE_MAX_REPACK (1G) BAK_REMOTE_PRUNE_DAYS (30) BAK_CHECK_SUBSET (10%)
+#   BAK_PUSH_DEFER_BYTES (838860800 = 800 MiB): sync-shutdown / bak shutdown-push skip a blocking push above this estimate
+#   BAK_SHUTDOWN_PUSH_SEC (90): hard timeout for bak shutdown-push
 # Status report: `bak push` ends with a best-effort POST of a SyncReport to https://boot.levantarlabs.com/sync/status (10 s max,
 # a failure is one warn line, silent without ~/.tokens/.boot, skipped inside a VM unless BAK_STATUS_IN_VM=1). The bearer token
 # goes via curl stdin config (never argv) and only to that exact host over https; BAK_STATUS_URL may change the path, not the host.
@@ -240,6 +245,154 @@ local_ids() { # [tag] -> full snapshot ids in the local repo
 unpushed_ids() { # [tag]
   touch "$STATE_DIR/pushed.ids"
   local_ids "${1:-}" | grep -vxFf "$STATE_DIR/pushed.ids" || true
+}
+
+# Cheap "sources newer than last stamp?" for sync-shutdown. Empty stamp => dirty.
+# Stops at the first hit (-quit). Prunes dependency/cache dirs so works does not walk node_modules.
+find_newer_any() { # stamp_epoch path...
+  local stamp=$1 p
+  shift
+  [ -n "$stamp" ] || return 0
+  for p in "$@"; do
+    [ -e "$p" ] || continue
+    if find "$p" -xdev \
+      \( -name node_modules -o -name .git -o -name .venv -o -name venv -o -name vendor -o -name target \
+         -o -name .next -o -name dist -o -name build -o -name __pycache__ -o -name Cache -o -name 'Code Cache' \
+         -o -name GPUCache -o -name ShaderCache -o -name DawnCache \) -prune \
+      -o -newermt "@$stamp" -print -quit 2>/dev/null | grep -q .; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+tag_changed() { # tag -> 0 if dirty
+  local tag=$1 stamp p ts rel found d
+  stamp=$(stamp "last-$tag.ts")
+  case $tag in
+    learnings)
+      local -a roots=()
+      while IFS= read -r -d '' p; do roots+=("$p"); done < <(find_notes_dirs)
+      for p in $LEARN_PATHS "$CLAUDE_MEM_DIR"; do [ -e "$p" ] && roots+=("$p"); done
+      [ "${#roots[@]}" -gt 0 ] || return 1
+      find_newer_any "$stamp" "${roots[@]}"
+      ;;
+    works)
+      local -a roots=()
+      for p in $WORKS_ROOTS; do [ -d "$p" ] && roots+=("$p"); done
+      if [ -r "$STATE_DIR/projects.list" ]; then
+        while IFS= read -r p; do [ -d "$p" ] && roots+=("$p"); done <"$STATE_DIR/projects.list"
+      fi
+      [ "${#roots[@]}" -gt 0 ] || return 1
+      find_newer_any "$stamp" "${roots[@]}"
+      ;;
+    browsers)
+      local -a roots=()
+      for p in $BROWSER_PATHS; do [ -e "$p" ] && roots+=("$p"); done
+      [ "${#roots[@]}" -gt 0 ] || return 1
+      find_newer_any "$stamp" "${roots[@]}"
+      ;;
+    tabs)
+      command -v rsync >/dev/null 2>&1 || return 0
+      ts=$STATE_DIR/tabs-stage
+      [ -n "$stamp" ] || return 0
+      found=0
+      while IFS= read -r -d '' d; do
+        found=1
+        rel=${d#"$HOME/"}
+        # No prior stage for this path => dirty. Else itemize changes without copying.
+        if [ ! -d "$ts/$rel" ]; then return 0; fi
+        if rsync -ani --delete -- "$d/" "$ts/$rel/" 2>/dev/null | grep -q .; then return 0; fi
+      done < <(for p in $BROWSER_PATHS; do [ -d "$p" ] && find "$p" -maxdepth 4 -type d \( -name Sessions -o -name sessionstore-backups \) -print0 2>/dev/null; done)
+      [ "$found" -eq 0 ] && return 1
+      # Stage has leftovers the live tree dropped
+      [ -d "$ts" ] || return 1
+      return 1
+      ;;
+    media)
+      local -a roots=()
+      for p in $MEDIA_PATHS; do [ -d "$p" ] && roots+=("$p"); done
+      [ "${#roots[@]}" -gt 0 ] || return 1
+      find_newer_any "$stamp" "${roots[@]}"
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+cmd_changed() { # stdout: space-separated dirty tags (may be empty)
+  local t dirty=
+  mkdir -p "$STATE_DIR"
+  for t in $ALL_TAGS; do
+    if tag_changed "$t"; then
+      dirty="${dirty:+$dirty }$t"
+    fi
+  done
+  printf '%s\n' "$dirty"
+}
+
+cmd_pending_bytes() { # stdout: integer bytes estimated for unpushed local snapshots
+  setup_password; ensure_local
+  touch "$STATE_DIR/pushed.ids"
+  if ! command -v python3 >/dev/null 2>&1; then
+    # No python: if anything is unpushed, report the defer limit so callers skip a blocking push.
+    if [ -n "$(unpushed_ids)" ]; then printf '%s\n' "${BAK_PUSH_DEFER_BYTES:-838860800}"; else printf '0\n'; fi
+    return 0
+  fi
+  local tmp
+  tmp=$(mktemp "$STATE_DIR/pending.XXXXXX")
+  TMPDIRS+=("$tmp")
+  RESTIC_REPOSITORY=$LOCAL_REPO restic snapshots --json >"$tmp" 2>/dev/null || echo '[]' >"$tmp"
+  python3 - "$tmp" "$STATE_DIR/pushed.ids" <<'PY'
+import json, sys
+pushed = set()
+try:
+    with open(sys.argv[2]) as f:
+        pushed = {line.strip() for line in f if line.strip()}
+except OSError:
+    pass
+with open(sys.argv[1]) as f:
+    raw = f.read().strip() or "[]"
+snaps = json.loads(raw)
+total = 0
+for s in snaps:
+    sid = s.get("id") or ""
+    if sid in pushed:
+        continue
+    sm = s.get("summary") or {}
+    total += int(sm.get("data_added_packed") or sm.get("data_added") or 0)
+print(total)
+PY
+}
+
+cmd_shutdown_push() { # bounded best-effort push for ExecStop / direct poweroff; never blocks forever
+  local defer=${BAK_PUSH_DEFER_BYTES:-838860800} sec=${BAK_SHUTDOWN_PUSH_SEC:-90} pending
+  local slog=$STATE_DIR/shutdown-push.log
+  mkdir -p "$STATE_DIR"
+  slog_line() { printf '%s %s\n' "$(date '+%F %T')" "$*" | tee -a "$slog" >&2; }
+  setup_password
+  {
+    printf '\n======== bak shutdown-push %s pid=%s ========\n' "$(date '+%F %T')" "$$"
+    printf 'log_file=%s\n' "$slog"
+  } >>"$slog"
+  if ! [ -d "$LOCAL_REPO" ]; then slog_line "shutdown-push: no local repo"; return 0; fi
+  ensure_local
+  pending=$(cmd_pending_bytes)
+  pending=${pending:-0}
+  if [ "$pending" -gt "$defer" ]; then
+    slog_line "shutdown-push: deferring ${pending} bytes (limit ${defer}); bak-push.timer will upload later"
+    return 0
+  fi
+  if [ "$pending" -eq 0 ]; then
+    slog_line "shutdown-push: nothing pending"
+    return 0
+  fi
+  slog_line "shutdown-push: ${pending} bytes pending, pushing (timeout ${sec}s)"
+  if command -v timeout >/dev/null 2>&1; then
+    timeout "${sec}s" "$0" push >>"$slog" 2>&1 || slog_line "shutdown-push: push finished with non-zero (ignored)"
+  else
+    "$0" push >>"$slog" 2>&1 || slog_line "shutdown-push: push finished with non-zero (ignored)"
+  fi
+  slog_line "shutdown-push: done (full log: $slog)"
 }
 
 # ---------- discovery ----------
@@ -447,17 +600,19 @@ backup_tag() { # tag dry-run(0/1)  — runs against the LOCAL repo only
 }
 
 cmd_run() {
-  local which=learnings dry=0 a
+  local dry=0 a
+  local -a tags=()
   for a in "$@"; do
     case $a in
       --dry-run) dry=1 ;;
-      learnings|works|browsers|tabs|media|all) which=$a ;;
+      learnings|works|browsers|tabs|media) tags+=("$a") ;;
+      all) read -ra tags <<<"$ALL_TAGS" ;;
       *) die "run: unknown arg $a" ;;
     esac
   done
-  [ "$dry" = 1 ] || NOTIFY_TAG=$which   # unattended runs: any die() raises a desktop alert
+  [ "${#tags[@]}" -gt 0 ] || tags=(learnings)
+  [ "$dry" = 1 ] || NOTIFY_TAG=${tags[*]}   # unattended runs: any die() raises a desktop alert
   setup_password; ensure_local
-  local -a tags=("$which"); [ "$which" = all ] && read -ra tags <<<"$ALL_TAGS"
   local t rc
   for t in "${tags[@]}"; do
     if command -v flock >/dev/null 2>&1 && [ "$dry" = 0 ]; then
@@ -1024,6 +1179,9 @@ main() {
     init) cmd_init ;;
     run) cmd_run "$@" ;;
     push) local prc=0; cmd_push || prc=$?; cmd_report || true; exit "$prc" ;;
+    changed) cmd_changed ;;
+    pending-bytes) cmd_pending_bytes ;;
+    shutdown-push) cmd_shutdown_push ;;
     report) cmd_report "$@" ;;
     projects) cmd_projects ;;
     status) cmd_status ;;

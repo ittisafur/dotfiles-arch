@@ -57,6 +57,39 @@ ok/skip/failed summary, exits non-zero if anything failed, and logs to `~/.local
 without dependency dirs (daily). Local-first, then `bak push` copies to R2 in the background; see `bak --help`, modules `repos`/`backup`.
 Two more sets: `browsers` (Chrome/Chromium/Brave/Vivaldi/Edge/Firefox profiles + `~/.local/share/keyrings`, caches excluded via `restic/.config/backup/excludes-browsers.txt`, about 1.6 GiB) is only copied while no browser is running (`bak run browsers` says "skipped" otherwise); `tabs` (hourly, works while browsers are open) saves every profile's open tabs/windows (`Sessions`, Firefox `sessionstore-backups`) and is laid back over the profiles on restore; `media` (`~/Pictures`, `~/Videos`: screenshots and screen recordings) is daily and pushed last. A fresh machine restores both in the background (`bak adopt browsers|media`); an existing profile/keyring is moved aside as `*.pre-adopt.<ts>`, never deleted. Logins and passwords decrypt only if the new machine's login password matches the old one (or after unlocking the restored keyring once); log out and back in after the restore.
 Inside a VM the push timer is not enabled (so a test VM never writes to your real bucket); set `BACKUP_PUSH_IN_VM=1` to override, or `BACKUP_NO_SYSTEMD=1` to skip all timers.
+`sync-shutdown` (Omarchy menu Shutdown/Reboot) does a quick change scan (`bak changed`), snapshots only dirty tags, then pushes only when the pending upload estimate (`bak pending-bytes`) is at most `BAK_PUSH_DEFER_BYTES` (default 800 MiB). Larger uploads are deferred to `bak-push.timer` so shutdown never hangs. Direct `systemctl poweroff` gets a bounded best-effort push via `bak-shutdown-push.service` (`bak shutdown-push`, ~90 s, same defer rule)—not a logind delay inhibitor.
+
+### Tracing sync-shutdown (for you or an agent / Claude Code)
+
+Every real or test run **appends** to a durable file (survives reboot). Prefer this over the terminal — the menu path detaches via `systemd-run`, so the terminal may show nothing.
+
+| What | Path / command |
+|------|----------------|
+| Primary log (status + full `bak run`/`bak push` output) | `~/.local/state/bak/sync-shutdown.log` |
+| ExecStop / direct poweroff path | `~/.local/state/bak/shutdown-push.log` |
+| Last run only | `tail -n 120 ~/.local/state/bak/sync-shutdown.log` |
+| Grep one boot | `grep -E 'sync-shutdown|deferring|finished rc=' ~/.local/state/bak/sync-shutdown.log \| tail -n 80` |
+| Transient unit journal (optional) | `journalctl --user -u 'sync-shutdown-*' -b --no-pager` |
+| ExecStop journal | `journalctl --user -u bak-shutdown-push -b -1 --no-pager` |
+
+**Agent / Claude Code recipe** (copy-paste):
+
+```sh
+# 1) Did the last shutdown sync, skip, or defer?
+tail -n 120 ~/.local/state/bak/sync-shutdown.log
+
+# 2) Look for the last separator banner + defer/push outcome
+grep -n '======== sync-shutdown\|deferring push\|nothing to sync\|finished rc=\|powering off' \
+  ~/.local/state/bak/sync-shutdown.log | tail -n 40
+
+# 3) If the menu path was used, also check the user journal for the transient unit
+journalctl --user -u 'sync-shutdown-*' -b --no-pager | tail -n 80
+
+# 4) Direct poweroff / session-stop safety net
+tail -n 80 ~/.local/state/bak/shutdown-push.log
+```
+
+Test without powering off: `SYNC_SHUTDOWN_SYNC_ONLY=1 sync-shutdown` (still writes the same log file). Dry print-only: `SYNC_SHUTDOWN_DRY=1 sync-shutdown`.
 After every `bak push` (and on demand with `bak report`, `--dry-run` prints the JSON without sending) `bak` best-effort POSTs a status report (host, last push, per-set last run/exit code) to `https://boot.levantarlabs.com/sync/status` with the `~/.tokens/.boot` bearer token (via curl stdin, only to that host, 10 s max). It never fails or slows the push: errors are one warning line, a missing token is silent, and it is skipped inside a VM unless `BAK_STATUS_IN_VM=1`.
 Nothing runs until `~/.tokens` has `restic_password`, `restic_repository`, `r2_access_key_id`, `r2_secret_access_key`.
 

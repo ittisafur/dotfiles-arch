@@ -56,12 +56,20 @@ install_backup() {
   fi
   if systemctl --user daemon-reload 2>/dev/null; then
     _timers="bak-learnings.timer bak-works.timer bak-tabs.timer bak-browsers.timer bak-media.timer bak-push.timer bak-maintenance.timer"
+    _in_vm=
     if [ -z "${BACKUP_PUSH_IN_VM:-}" ] && command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet; then
+      _in_vm=1
       _timers="bak-learnings.timer bak-works.timer bak-tabs.timer bak-browsers.timer bak-media.timer bak-maintenance.timer"
       log "virtual machine detected: bak-push.timer not enabled so a test VM cannot write to the real remote (BACKUP_PUSH_IN_VM=1 to override)"
     fi
     # shellcheck disable=SC2086
     systemctl --user enable --now $_timers || warn "could not enable timers"
+    # Bounded ExecStop safety net for direct systemctl poweroff / session stop (same VM skip as push).
+    if [ -z "$_in_vm" ]; then
+      systemctl --user enable --now bak-shutdown-push.service || warn "could not enable bak-shutdown-push.service"
+    else
+      log "virtual machine detected: bak-shutdown-push.service not enabled"
+    fi
     log "timers: $(systemctl --user list-timers 'bak-*' --no-legend 2>/dev/null | wc -l) scheduled (bak status to check)"
   else
     warn "no systemd user manager here; schedule 'bak run learnings' hourly, 'bak run works' daily, 'bak push' every 15 min"

@@ -1,0 +1,16 @@
+[Unit]
+Description=bak: bounded best-effort R2 push when the user session stops (skips if pending > BAK_PUSH_DEFER_BYTES)
+# Not a logind delay inhibitor — large uploads are deferred to bak-push.timer. Best-effort only.
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=%h/.local/bin/bak shutdown-push
+# Soft bound inside bak (BAK_SHUTDOWN_PUSH_SEC, default 90); hard kill shortly after.
+TimeoutStopSec=100
+Nice=19
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=default.target
