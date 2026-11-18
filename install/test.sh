@@ -577,6 +577,35 @@ if [ -d "$HOME/.local/share/nvim/lazy/lazy.nvim" ] || [ -d "$HOME/.local/share/n
 else
   bad "nvim lazy plugin tree missing — run nvim install module"
 fi
+# --- nvim notebooks + markdown (functional, headless) ---
+_nvd="$HOME/.local/share/nvim"
+if grep -Fq "molten-nvim" "$_nvd/rplugin.vim" 2>/dev/null; then
+  ok "nvim: molten registered in rplugin.vim"
+else
+  bad "nvim: molten NOT registered (run :UpdateRemotePlugins / install nvim module)"
+fi
+if grep -Fq 'lang.markdown' "$DOTFILES_ROOT/lazyvim/.config/nvim/lazyvim.json" 2>/dev/null; then
+  ok "nvim: markdown extra enabled"
+else
+  bad "nvim: lazyvim.json missing lang.markdown extra"
+fi
+for _p in python markdown markdown_inline latex bash lua json yaml; do
+  if [ -f "$_nvd/site/parser/$_p.so" ]; then ok "nvim parser $_p"; else bad "nvim parser missing: $_p"; fi
+done
+if command -v nvim >/dev/null 2>&1 && [ -f "$_nvd/rplugin.vim" ]; then
+  _nvout="$(timeout 60 nvim --headless \
+    -c 'lua vim.defer_fn(function() local f={}; f[#f+1]="molten="..vim.fn.exists(":MoltenInit"); f[#f+1]="render="..tostring(pcall(require,"render-markdown")); f[#f+1]="mime="..tostring(pcall(require,"mimetypes")); io.stdout:write(table.concat(f," ").."\n"); vim.cmd("qa!") end, 4000)' 2>&1 || true)"
+  case "$_nvout" in *"molten=2"*) ok "nvim headless: :MoltenInit exists" ;; *) bad "nvim headless: :MoltenInit missing ($_nvout)" ;; esac
+  case "$_nvout" in *"render=true"*) ok "nvim headless: render-markdown loads" ;; *) bad "nvim headless: render-markdown missing" ;; esac
+fi
+if "$_nvd/molten-venv/bin/jupyter" kernelspec list 2>/dev/null | grep -q python3; then
+  ok "jupyter kernelspec python3 registered"
+else
+  bad "jupyter kernelspec python3 missing"
+fi
+for _c in magick tree-sitter luarocks; do
+  if command -v "$_c" >/dev/null 2>&1; then ok "nvim dep $_c"; else bad "nvim dep missing: $_c"; fi
+done
 if command -v bw >/dev/null 2>&1; then
   ok "cmd bw"
 else

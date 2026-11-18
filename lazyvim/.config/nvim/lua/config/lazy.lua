@@ -33,9 +33,11 @@ require("lazy").setup({
     -- version = "*", -- try installing the latest stable version for plugins that support semver
   },
   install = { colorscheme = { "tokyonight", "habamax" } },
-  -- rest.nvim pulls luarocks/hererocks; skip on hosts without luarocks (e.g. WSL).
+  -- rest.nvim needs the luarocks mimetypes/xml2lua. Use the system luarocks (no hererocks);
+  -- with rocks disabled lazy never puts ~/.local/share/nvim/lazy-rocks on package.path and
+  -- rest.nvim warns about missing deps. Hosts without luarocks (e.g. WSL) just skip them.
   rocks = {
-    enabled = false,
+    enabled = vim.fn.executable("luarocks") == 1,
     hererocks = false,
   },
   checker = {

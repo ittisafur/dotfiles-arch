@@ -6,6 +6,17 @@ return {
   {
     "rest-nvim/rest.nvim",
     ft = "http",
+    -- mimetypes/xml2lua live in lazy's luarocks tree; make them requirable before
+    -- plugin/rest-nvim.lua runs its dependency check (otherwise: "Dependency not found" warnings).
+    init = function()
+      local tree = vim.fn.stdpath("data") .. "/lazy-rocks/rest.nvim"
+      package.path = table.concat({
+        tree .. "/share/lua/5.1/?.lua",
+        tree .. "/share/lua/5.1/?/init.lua",
+        package.path,
+      }, ";")
+      package.cpath = tree .. "/lib/lua/5.1/?.so;" .. package.cpath
+    end,
     dependencies = {
       {
         "nvim-treesitter/nvim-treesitter",

@@ -45,6 +45,8 @@ return {
         -- Other tools installed via Mason (2026-11-16)
         "ast-grep",
         "badness",
+        "markdown-toc",
+        "markdownlint-cli2",
         "dbt",
         "shopify-cli",
       },

@@ -56,7 +56,124 @@ local function smart_init()
     end
   end
 
+  -- No registered kernel for this project's .venv: register it automatically when it
+  -- has ipykernel (uv sync + ipykernel in pyproject), so no manual `ipykernel install`.
+  if vim.uv.fs_stat(venv_python) then
+    local has = vim.fn.system({ venv_python, "-c", "import ipykernel" })
+    if vim.v.shell_error == 0 then
+      local name = vim.fs.basename(root):gsub("[^%w_%-]", "_")
+      local res = vim.fn.system({
+        venv_python, "-m", "ipykernel", "install", "--user",
+        "--name", name, "--display-name", name .. " (.venv)",
+      })
+      if vim.v.shell_error == 0 then
+        vim.notify("Registered kernel '" .. name .. "' (.venv)", vim.log.levels.INFO, { title = "Jupyter" })
+        return vim.cmd({ cmd = "MoltenInit", args = { name } })
+      end
+      vim.notify("ipykernel install failed: " .. res, vim.log.levels.WARN, { title = "Jupyter" })
+    else
+      vim.notify(
+        "This project's .venv has no ipykernel - add it (uv add ipykernel). Using the picker.",
+        vim.log.levels.WARN,
+        { title = "Jupyter" }
+      )
+    end
+  end
+
   vim.cmd("MoltenInit")
+end
+
+--- Insert a new cell (code or markdown) above/below the current one.
+--- Markdown cells use jupytext's percent format: "# %% [markdown]" + "# " lines.
+local function add_cell(where, kind)
+  local buf = vim.api.nvim_get_current_buf()
+  local total = vim.api.nvim_buf_line_count(buf)
+  local cur = vim.api.nvim_win_get_cursor(0)[1]
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local function is_marker(l)
+    return l:match("^# %%%%") ~= nil
+  end
+  -- start = line index (1-based) of the current cell's marker (or 1)
+  local start = 1
+  for i = cur, 1, -1 do
+    if is_marker(lines[i]) then
+      start = i
+      break
+    end
+  end
+  -- finish = last line of the current cell
+  local finish = total
+  for i = cur + 1, total do
+    if is_marker(lines[i]) then
+      finish = i - 1
+      break
+    end
+  end
+  local new = kind == "markdown" and { "", "# %% [markdown]", "# " } or { "", "# %%", "" }
+  local at = where == "below" and finish or math.max(start - 1, 0)
+  vim.api.nvim_buf_set_lines(buf, at, at, false, new)
+  local row = at + #new
+  vim.api.nvim_win_set_cursor(0, { row, 0 })
+  vim.cmd("startinsert!")
+end
+
+local function delete_cell()
+  local nn = require("notebook-navigator")
+  local buf = vim.api.nvim_get_current_buf()
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local cur = vim.api.nvim_win_get_cursor(0)[1]
+  local start, finish = 1, #lines
+  for i = cur, 1, -1 do
+    if lines[i]:match("^# %%%%") then
+      start = i
+      break
+    end
+  end
+  for i = cur + 1, #lines do
+    if lines[i]:match("^# %%%%") then
+      finish = i - 1
+      break
+    end
+  end
+  vim.api.nvim_buf_set_lines(buf, start - 1, finish, false, {})
+  return nn
+end
+
+--- Run every code cell in order (one Molten evaluation per cell), skipping
+--- markdown/empty cells. from_current=true starts at the cell under the cursor.
+local function run_all(from_current)
+  if vim.fn.exists(":MoltenInit") ~= 2 then
+    return vim.notify("Molten not registered", vim.log.levels.ERROR)
+  end
+  local buf = vim.api.nvim_get_current_buf()
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local cur = vim.api.nvim_win_get_cursor(0)[1]
+  local cells, i = {}, 1
+  while i <= #lines do
+    if lines[i]:match("^# %%%%") then
+      local j = i + 1
+      while j <= #lines and not lines[j]:match("^# %%%%") do
+        j = j + 1
+      end
+      table.insert(cells, { s = i, e = j - 1, md = lines[i]:match("%[markdown%]") ~= nil })
+      i = j
+    else
+      i = i + 1
+    end
+  end
+  local ran = 0
+  for _, c in ipairs(cells) do
+    local body = table.concat(vim.list_slice(lines, c.s + 1, c.e), ""):gsub("%s", "")
+    if not c.md and body ~= "" and (not from_current or c.e >= cur) then
+      local ok = pcall(vim.fn.MoltenEvaluateRange, c.s + 1, c.e)
+      if not ok then
+        vim.notify("No kernel attached - starting one. Run again after it is ready.", vim.log.levels.WARN, { title = "Jupyter" })
+        return smart_init()
+      end
+      ran = ran + 1
+    end
+  end
+  vim.notify("Ran " .. ran .. " cell(s)", vim.log.levels.INFO, { title = "Jupyter" })
 end
 
 local function list_kernels()
@@ -185,18 +302,23 @@ return {
         end,
       })
 
-      vim.api.nvim_create_autocmd("FileType", {
-        pattern = "python",
+      vim.api.nvim_create_autocmd({ "FileType", "BufWinEnter" }, {
+        pattern = { "python", "*.ipynb" },
         callback = function(ev)
           local name = vim.api.nvim_buf_get_name(ev.buf)
-          if vim.endswith(name, ".ipynb") then
-            vim.schedule(function()
-              local pyright = vim.lsp.get_clients({ bufnr = ev.buf, name = "pyright" })
-              if #pyright == 0 then
-                pcall(vim.cmd, "LspStart pyright")
-              end
-            end)
+          if not vim.endswith(name, ".ipynb") then
+            return
           end
+          vim.defer_fn(function()
+            if not vim.api.nvim_buf_is_valid(ev.buf) then
+              return
+            end
+            if #vim.lsp.get_clients({ bufnr = ev.buf, name = "pyright" }) == 0 then
+              pcall(vim.api.nvim_buf_call, ev.buf, function()
+                vim.cmd("LspStart pyright")
+              end)
+            end
+          end, 300)
         end,
       })
 
@@ -251,8 +373,23 @@ return {
   {
     "benlubas/molten-nvim",
     version = "^1.0.0",
+    -- Remote plugin: its commands come from rplugin.vim, so it must be on the
+    -- runtimepath at startup (lazy-loading by keys left the manifest empty).
+    lazy = false,
     dependencies = { "3rd/image.nvim" },
     build = ":UpdateRemotePlugins",
+    config = function()
+      -- Self-heal: if the remote-plugin manifest lost molten, rebuild it once.
+      vim.schedule(function()
+        if vim.fn.exists(":MoltenInit") == 2 then
+          return
+        end
+        local ok = pcall(vim.cmd, "UpdateRemotePlugins")
+        if ok then
+          vim.notify("Molten registered. Restart nvim once.", vim.log.levels.WARN, { title = "Jupyter" })
+        end
+      end)
+    end,
     init = function()
       vim.g.python3_host_prog = vim.fn.expand("~/.local/share/nvim/molten-venv/bin/python")
 
@@ -270,7 +407,8 @@ return {
       { "<leader>jl", ":MoltenEvaluateLine<CR>", desc = "Run line" },
       { "<leader>jv", ":<C-u>MoltenEvaluateVisual<CR>gv", mode = "v", desc = "Run selection" },
       { "<leader>je", ":MoltenEvaluateOperator<CR>", desc = "Run operator" },
-      { "<leader>ja", ":MoltenReevaluateAll<CR>", desc = "Run all cells" },
+      { "<leader>ja", function() run_all(false) end, desc = "Run all cells" },
+      { "<leader>jc", function() run_all(true) end, desc = "Run this cell + all below" },
 
       -- Kernel
       { "<leader>jki", ":MoltenInit<CR>", desc = "Init (picker)" },
@@ -296,6 +434,7 @@ return {
       -- Notebook
       { "<leader>jne", ":MoltenExportOutput!<CR>", desc = "Export outputs" },
       { "<leader>jni", ":MoltenImportOutput<CR>", desc = "Import outputs" },
+      { "<leader>jnr", ":MoltenReevaluateAll<CR>", desc = "Re-run evaluated cells" },
       { "<leader>jns", ":MoltenSave<CR>", desc = "Save session" },
       { "<leader>jnl", ":MoltenLoad<CR>", desc = "Load session" },
     },
@@ -322,6 +461,18 @@ return {
       { "[c", function() require("notebook-navigator").move_cell("u") end, desc = "Prev cell" },
       { "<leader>jr", function() require("notebook-navigator").run_cell() end, desc = "Run cell" },
       { "<leader>jR", function() require("notebook-navigator").run_and_move() end, desc = "Run & next" },
+
+      -- Cells (like Jupyter's a / b / m / dd)
+      { "<leader>jb", function() add_cell("below", "code") end, desc = "Code cell below" },
+      { "<leader>jB", function() add_cell("above", "code") end, desc = "Code cell above" },
+      { "<leader>jm", function() add_cell("below", "markdown") end, desc = "Markdown cell below" },
+      { "<leader>jM", function() add_cell("above", "markdown") end, desc = "Markdown cell above" },
+      { "<leader>jd", delete_cell, desc = "Delete cell" },
+      { "<leader>js", function() require("notebook-navigator").split_cell() end, desc = "Split cell" },
+      { "<leader>jJ", function() require("notebook-navigator").merge_cell("d") end, desc = "Merge with cell below" },
+      { "<leader>jK", function() require("notebook-navigator").merge_cell("u") end, desc = "Merge with cell above" },
+      { "<leader>jx", function() require("notebook-navigator").swap_cell("d") end, desc = "Move cell down" },
+      { "<leader>jX", function() require("notebook-navigator").swap_cell("u") end, desc = "Move cell up" },
     },
   },
 

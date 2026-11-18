@@ -9,7 +9,11 @@ return {
         "json", "jsdoc", "lua", "python", "regex",
         "rust", "yaml", "php", "solidity", "java", "go",
         "dart", "markdown", "dockerfile", "comment",
-        "todotxt", "dot", "make", "http", "rasi"
+        "todotxt", "dot", "make", "http", "rasi",
+        "markdown_inline", "latex",
+        -- LazyVim defaults / extras, listed so the installed set is recorded here
+        "c", "diff", "luadoc", "luap", "printf", "query", "toml", "vim", "vimdoc",
+        "xml", "dtd", "hcl", "terraform", "php_only"
       },
       highlight = {
         enable = true,
