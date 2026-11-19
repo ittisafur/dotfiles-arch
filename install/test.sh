@@ -603,6 +603,11 @@ if "$_nvd/molten-venv/bin/jupyter" kernelspec list 2>/dev/null | grep -q python3
 else
   bad "jupyter kernelspec python3 missing"
 fi
+if [ -f "$HOME/.ipython/profile_default/startup/10-nvim-markdown.py" ]; then
+  ok "ipython startup: Markdown output for nvim"
+else
+  bad "ipython startup 10-nvim-markdown.py missing (run jupyter install module)"
+fi
 for _c in magick tree-sitter luarocks; do
   if command -v "$_c" >/dev/null 2>&1; then ok "nvim dep $_c"; else bad "nvim dep missing: $_c"; fi
 done
@@ -639,10 +644,10 @@ fi
 
 # --- one-click / backup / VM rig (presence + syntax; behaviour is covered by install/vm) ---
 for _f in bin/.local/bin/secrets-export bin/.local/bin/secrets-import bin/.local/bin/bak bin/.local/bin/boot-publish bin/.local/bin/boot-otp-setup bin/.local/bin/sync-shutdown \
-  install/bootstrap.sh install/66-jupyter.sh install/68-nvim.sh install/92-repos.sh install/93-backup.sh install/94-virt.sh \
+  install/bootstrap.sh install/66-jupyter.sh install/ipython-nvim-markdown.py install/68-nvim.sh install/92-repos.sh install/93-backup.sh install/94-virt.sh \
   install/vm/run.sh install/vm/test-run.sh; do
   if [ -f "$DOTFILES_ROOT/$_f" ]; then
-    if sh -n "$DOTFILES_ROOT/$_f" 2>/dev/null; then ok "script $_f (syntax)"; else bad "syntax error: $_f"; fi
+    if case "$_f" in *.py) python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$DOTFILES_ROOT/$_f" 2>/dev/null ;; *) sh -n "$DOTFILES_ROOT/$_f" 2>/dev/null ;; esac; then ok "script $_f (syntax)"; else bad "syntax error: $_f"; fi
   else
     bad "missing: $_f"
   fi

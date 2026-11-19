@@ -379,6 +379,22 @@ return {
     dependencies = { "3rd/image.nvim" },
     build = ":UpdateRemotePlugins",
     config = function()
+      -- Self-heal: keep the kernel-side Markdown helper installed (copied from the dotfiles
+      -- repo, which this config lives in) so a plain `git pull` is enough on any machine.
+      pcall(function()
+        local cfg = vim.fn.resolve(vim.fn.stdpath("config"))
+        local src = vim.fs.normalize(cfg .. "/../../../install/ipython-nvim-markdown.py")
+        local dst = vim.fn.expand("~/.ipython/profile_default/startup/10-nvim-markdown.py")
+        if vim.uv.fs_stat(src) then
+          local a = table.concat(vim.fn.readfile(src), "\n")
+          local b = vim.uv.fs_stat(dst) and table.concat(vim.fn.readfile(dst), "\n") or nil
+          if a ~= b then
+            vim.fn.mkdir(vim.fn.fnamemodify(dst, ":h"), "p")
+            vim.fn.writefile(vim.fn.readfile(src), dst)
+          end
+        end
+      end)
+
       -- Self-heal: if the remote-plugin manifest lost molten, rebuild it once.
       vim.schedule(function()
         if vim.fn.exists(":MoltenInit") == 2 then

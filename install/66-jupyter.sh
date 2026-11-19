@@ -37,6 +37,17 @@ EOF
     && log "kernelspec python3 registered" \
     || warn "ipykernel install failed"
 
+  # Readable Markdown output in Neovim/Molten (applies to every kernel, incl. project .venvs).
+  _ipy_src="$DOTFILES_ROOT/install/ipython-nvim-markdown.py"
+  [ -f "$_ipy_src" ] || _ipy_src="$INSTALL_DIR/ipython-nvim-markdown.py"
+  if [ -f "$_ipy_src" ]; then
+    ensure_dir "$HOME/.ipython/profile_default/startup"
+    cp -f "$_ipy_src" "$HOME/.ipython/profile_default/startup/10-nvim-markdown.py"
+    log "installed ipython startup: Markdown output for nvim"
+  else
+    warn "ipython-nvim-markdown.py missing; Markdown output stays raw in nvim"
+  fi
+
   ensure_dir "$HOME/.local/bin"
   ln -sfn "$MOLTEN_VENV/bin/jupyter" "$HOME/.local/bin/jupyter"
   ln -sfn "$MOLTEN_VENV/bin/jupyter-lab" "$HOME/.local/bin/jupyter-lab"
