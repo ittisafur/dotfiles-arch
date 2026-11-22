@@ -3,7 +3,7 @@
 # `push` copies to R2 whenever the network allows and silently no-ops when it does not.
 #
 #   bak init                          create the LOCAL repo; also the remote one when reachable
-#   bak run [learnings|works|browsers|tabs|media|all]... [--dry-run]  stage 1: back up to the local repo (never uses the network); multiple tags ok
+#   bak run [learnings|works|browsers|tabs|history|media|all]... [--dry-run]  stage 1: back up to the local repo (never uses the network); multiple tags ok
 #   bak push                          stage 2: restic copy local -> R2 (retry+backoff, resumable, kill-safe, flock)
 #   bak changed                       print space-separated tags whose sources look newer than last-$tag.ts (cheap; no restic dry-run)
 #   bak pending-bytes                 sum data_added_packed (else data_added) for local snapshots not yet in pushed.ids
@@ -41,6 +41,9 @@
 #                            snapshotted (session files are append-only; a half-written tail is tolerated by the browser). Restored
 #                            on top of the browsers set (`bak adopt browsers` does this automatically); the browser then offers
 #                            "Restore"/"Continue where you left off". The original Sessions dir is moved aside as *.pre-adopt.<ts>.
+#       history   (daily, works WHILE browsers are open) = browsing History + Bookmarks/AccountBookmarks of every profile
+#                          (Chromium family) and places.sqlite + bookmarkbackups (Firefox); ~10 MB, copied to <state>/history-stage;
+#                          kept 14 daily / 8 weekly / 12 monthly (a year); restore: bak restore history <dir>.
 #       media     (daily)  = ~/Pictures ~/Videos (screenshots, screen recordings); secondary, pushed last.
 #
 # Config: env or ~/.config/backup/bak.env (BAK_* KEY=VALUE lines; the environment wins):
@@ -95,10 +98,11 @@ STALE_LEARNINGS=${BAK_STALE_LEARNINGS:-10800}   # 3h
 STALE_WORKS=${BAK_STALE_WORKS:-129600}          # 36h
 STALE_BROWSERS=${BAK_STALE_BROWSERS:-1209600}   # 14d (browsers are only copied while closed)
 STALE_MEDIA=${BAK_STALE_MEDIA:-604800}          # 7d
+STALE_HISTORY=${BAK_STALE_HISTORY:-129600}      # 36h (daily)
 BROWSER_PATHS=${BAK_BROWSER_PATHS:-"$HOME/.config/google-chrome $HOME/.config/chromium $HOME/.config/BraveSoftware $HOME/.config/vivaldi $HOME/.config/microsoft-edge $HOME/.mozilla $HOME/.config/mozilla $HOME/.local/share/keyrings"}
 BROWSER_PROCS=${BAK_BROWSER_PROCS:-"chrome chromium brave vivaldi-bin msedge firefox"}
 MEDIA_PATHS=${BAK_MEDIA_PATHS:-"$HOME/Pictures $HOME/Videos"}
-ALL_TAGS="learnings tabs browsers works media"
+ALL_TAGS="learnings tabs history browsers works media"
 LIMIT_UP=${BAK_LIMIT_UPLOAD:-2048}              # KiB/s, applies to push/remote ops
 LIMIT_DOWN=${BAK_LIMIT_DOWNLOAD:-0}
 PUSH_RETRIES=${BAK_PUSH_RETRIES:-3}
@@ -128,6 +132,18 @@ excludes_file() { # [name]  default excludes.txt; browsers use excludes-browsers
     [ -n "$f" ] && [ -r "$f" ] && { printf '%s' "$f"; return 0; }
   done
   die "excludes file $name not found (stow the restic package or set BAK_EXCLUDES)"
+}
+
+history_files() { # NUL-separated paths relative to $HOME: browsing History + Bookmarks of every profile
+  # Chromium family: History, History-journal, Bookmarks, AccountBookmarks. Firefox: places.sqlite* and bookmarkbackups/.
+  local p
+  for p in $BROWSER_PATHS; do
+    [ -d "$p" ] || continue
+    ( cd "$HOME" && find "${p#"$HOME/"}" -maxdepth 3 -type f \
+        \( -name History -o -name History-journal -o -name Bookmarks -o -name AccountBookmarks -o -name 'places.sqlite*' \) -print0 2>/dev/null
+      # Firefox keeps dated bookmark backups one level deeper; a separate find keeps Chromium matches shallow
+      find "${p#"$HOME/"}" -maxdepth 4 -type f -path '*/bookmarkbackups/*' -print0 2>/dev/null )
+  done
 }
 
 browsers_running() { # prints the first running browser process name; returns 0 when one runs
@@ -320,6 +336,12 @@ tag_changed() { # tag -> 0 if dirty
       # Stage has leftovers the live tree dropped
       [ -d "$ts" ] || return 1
       return 1
+      ;;
+    history)
+      local -a roots=()
+      while IFS= read -r -d '' p; do roots+=("$HOME/$p"); done < <(history_files)
+      [ "${#roots[@]}" -gt 0 ] || return 1
+      find_newer_any "$stamp" "${roots[@]}"
       ;;
     media)
       local -a roots=()
@@ -596,6 +618,22 @@ backup_tag() { # tag dry-run(0/1)  — runs against the LOCAL repo only
       say "tabs: $found session dir(s) staged"
       restic "${args[@]}" "$ts" || rc=$?
       ;;
+    history)
+      # Browsing history + bookmarks only (~10 MB), copied while browsers run (like tabs), kept a year (see keep_for).
+      local hs=$STATE_DIR/history-stage hl nfiles rrc=0
+      command -v rsync >/dev/null 2>&1 || die "rsync required for the history set"
+      mkdir -p "$hs"
+      hl=$(mktemp "$STATE_DIR/list.XXXXXX")
+      history_files >"$hl"
+      nfiles=$(tr -cd '\0' <"$hl" | wc -c)
+      [ "$nfiles" -gt 0 ] || { rm -f "$hl"; say "history: no History/Bookmarks files found"; return 10; }
+      rsync -a --from0 --files-from="$hl" -- "$HOME/" "$hs/" || rrc=$?
+      rm -f "$hl"
+      # 24 = some files vanished while copying (browser rotating a journal): the rest is still a valid copy
+      [ "$rrc" -eq 0 ] || [ "$rrc" -eq 24 ] || die "history: staging copy failed (rsync $rrc)"
+      say "history: $nfiles file(s) staged"
+      restic "${args[@]}" "$hs" || rc=$?
+      ;;
     media)
       local roots=()
       for p in $MEDIA_PATHS; do [ -d "$p" ] && roots+=("$p"); done
@@ -618,7 +656,7 @@ cmd_run() {
   for a in "$@"; do
     case $a in
       --dry-run) dry=1 ;;
-      learnings|works|browsers|tabs|media) tags+=("$a") ;;
+      learnings|works|browsers|tabs|history|media) tags+=("$a") ;;
       all) read -ra tags <<<"$ALL_TAGS" ;;
       *) die "run: unknown arg $a" ;;
     esac
@@ -908,6 +946,7 @@ keep_for() { # tag -> restic --keep-* args
     browsers)  echo "--keep-daily 7 --keep-weekly 4 --keep-monthly 3" ;;
     learnings) echo "--keep-hourly 24 --keep-daily 14 --keep-weekly 8 --keep-monthly 12" ;;
     works)     echo "--keep-daily 14 --keep-weekly 8 --keep-monthly 12" ;;
+    history)   echo "--keep-daily 14 --keep-weekly 8 --keep-monthly 12" ;;
     media)     echo "--keep-daily 7 --keep-weekly 4 --keep-monthly 6" ;;
     *)         echo "--keep-daily 14 --keep-weekly 8 --keep-monthly 12" ;;
   esac
@@ -1065,7 +1104,7 @@ cmd_status() {
   if [ -d "$LOCAL_REPO" ] && (use_local; restic cat config >/dev/null 2>&1); then
     use_local
     for tag in $ALL_TAGS; do
-      case $tag in works) lim=$STALE_WORKS ;; browsers) lim=$STALE_BROWSERS ;; media) lim=$STALE_MEDIA ;; *) lim=$STALE_LEARNINGS ;; esac
+      case $tag in works) lim=$STALE_WORKS ;; browsers) lim=$STALE_BROWSERS ;; media) lim=$STALE_MEDIA ;; history) lim=$STALE_HISTORY ;; *) lim=$STALE_LEARNINGS ;; esac
       info=$(latest_info "$tag")
       if [ -z "$info" ]; then
         say "  $tag: NO SNAPSHOT"
@@ -1149,7 +1188,7 @@ pick_source() { # tag -> RESTIC_REPOSITORY = local when it has the tag, else rem
 }
 
 cmd_restore() {
-  [ $# -ge 2 ] || die "usage: bak restore <learnings|works|browsers|tabs|media> <dir> [snapshot]"
+  [ $# -ge 2 ] || die "usage: bak restore <learnings|works|browsers|tabs|history|media> <dir> [snapshot]"
   local tag=$1 dir=$2 snap=${3:-latest}
   guard_target "$dir"; mkdir -p "$dir"
   setup_password; pick_source "$tag"

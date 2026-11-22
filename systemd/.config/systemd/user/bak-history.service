@@ -1,0 +1,11 @@
+[Unit]
+Description=bak: local backup of browsing history + bookmarks of every browser profile; works while browsers run; never uses the network
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/bak run history
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=20
+TimeoutStartSec=30min
+TimeoutStopSec=60
