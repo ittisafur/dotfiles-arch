@@ -13,7 +13,7 @@
 #   bak status                        local snapshots, NOT-YET-PUSHED counts, last push age, background restore
 #   bak snapshots [--remote]
 #   bak check [--remote] [--quick]    local: structure + 10% data. remote: structure only (data reads cost on IA)
-#   bak forget [--dry-run] [--remote] retention 24 hourly/14 daily/8 weekly/24 monthly (local prunes; remote does not)
+#   bak forget [--dry-run] [--remote] per-tag retention, see keep_for (local prunes; remote does not)
 #   bak maintenance                   weekly: local forget+prune+check; remote forget, monthly prune/data-check, optional copy
 #   bak copy                          copy local -> BAK_REPOSITORY2 (optional second remote, e.g. rclone:gdrive:backup)
 #   bak restore <tag> <dir> [snap]    read from local if it has the tag, else from R2 (refuses / and $HOME)
@@ -47,7 +47,8 @@
 #   BAK_TOKENS_DIR BAK_STATE_DIR BAK_EXCLUDES BAK_CLAUDE_MEM_DIR BAK_WORKS_ROOTS BAK_NOTES_ROOT BAK_HOST
 #   BAK_PROJECT_DISCOVERY (0=off) BAK_PROJECT_DEPTH (4) BAK_PROJECT_MAX_GB (5) BAK_PROJECT_MARKERS (override, space separated
 #   names/globs) BAK_PROJECT_EXCLUDE (space separated extra path globs)
-#   BAK_REMOTE_MAX_UNUSED (25%) BAK_REMOTE_MAX_REPACK (1G) BAK_REMOTE_PRUNE_DAYS (30) BAK_CHECK_SUBSET (10%)
+#   BAK_REMOTE_MAX_UNUSED (10%) BAK_REMOTE_MAX_REPACK (1G) BAK_REMOTE_PRUNE_DAYS (7) BAK_CHECK_SUBSET (10%)
+#   BAK_KEEP_<TAG> (override one tag's retention)  BAK_MAINT_LOCK_WAIT (3600 s)  BAK_REMOTE_BUDGET (bytes, default 6 GiB)
 #   BAK_PUSH_DEFER_BYTES (838860800 = 800 MiB): sync-shutdown / bak shutdown-push skip a blocking push above this estimate
 #   BAK_SHUTDOWN_PUSH_SEC (90): hard timeout for bak shutdown-push
 # Status report: `bak push` ends with a best-effort POST of a SyncReport to https://boot.levantarlabs.com/sync/status (10 s max,
@@ -362,6 +363,7 @@ for s in snaps:
     total += int(sm.get("data_added_packed") or sm.get("data_added") or 0)
 print(total)
 PY
+  rm -f "$tmp"
 }
 
 cmd_shutdown_push() { # bounded best-effort push for ExecStop / direct poweroff; never blocks forever
@@ -765,20 +767,51 @@ cmd_report() { # [--dry-run]; best effort: returns 0 on every failure
 
 # ---------- maintenance / retention ----------
 
-KEEP=(--keep-hourly 24 --keep-daily 14 --keep-weekly 8 --keep-monthly 24)
+# Per-tag retention: history is bounded so the repo tracks real data growth, not time. Override one tag with
+# BAK_KEEP_<TAG>="--keep-daily 7 ..." (e.g. BAK_KEEP_BROWSERS).
+keep_for() { # tag -> restic --keep-* args
+  local v; v="BAK_KEEP_$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+  if [ -n "${!v:-}" ]; then printf '%s\n' "${!v}"; return 0; fi
+  case $1 in
+    tabs)      echo "--keep-hourly 24 --keep-daily 7" ;;
+    browsers)  echo "--keep-daily 7 --keep-weekly 4 --keep-monthly 3" ;;
+    learnings) echo "--keep-hourly 24 --keep-daily 14 --keep-weekly 8 --keep-monthly 12" ;;
+    works)     echo "--keep-daily 14 --keep-weekly 8 --keep-monthly 12" ;;
+    media)     echo "--keep-daily 7 --keep-weekly 4 --keep-monthly 6" ;;
+    *)         echo "--keep-daily 14 --keep-weekly 8 --keep-monthly 12" ;;
+  esac
+}
+
+lock_all_tags() { # wait (bounded) until no bak run holds a tag lock; the fds stay held until this process exits
+  local t fd=20
+  for t in $ALL_TAGS; do
+    eval "exec $fd>\"\$STATE_DIR/lock-$t\""
+    flock -w "${BAK_MAINT_LOCK_WAIT:-3600}" "$fd" || { warn "maintenance: $t backup still running after the wait"; return 1; }
+    fd=$((fd + 1))
+  done
+}
 
 cmd_forget() {
   local dry=() remote=0 a
   for a in "$@"; do case $a in --dry-run) dry=(--dry-run) ;; --remote) remote=1 ;; esac; done
   setup_password
+  local t rc=0
   if [ "$remote" = 1 ]; then
     use_remote || die "no remote configured"; remote_online || die "remote unreachable"
-    # forget only drops snapshot files (tiny, hot); packs are reclaimed by the monthly prune
-    restic forget --group-by host,tags "${KEEP[@]}" "${dry[@]}" $(lim_args)
+    # forget only drops snapshot files (tiny, hot); packs are reclaimed by the scheduled prune
+    for t in $ALL_TAGS; do
+      # shellcheck disable=SC2046
+      restic forget --retry-lock 30m --group-by host,tags --tag "$t" $(keep_for "$t") "${dry[@]}" $(lim_args) || rc=$?
+    done
   else
     local_ready
-    restic forget --group-by host,tags "${KEEP[@]}" "${dry[@]}" $([ "${#dry[@]}" -eq 0 ] && echo --prune)
+    for t in $ALL_TAGS; do
+      # shellcheck disable=SC2046
+      restic forget --retry-lock 30m --group-by host,tags --tag "$t" $(keep_for "$t") "${dry[@]}" || rc=$?
+    done
+    if [ "${#dry[@]}" -eq 0 ]; then restic prune --retry-lock 30m || rc=$?; fi
   fi
+  return "$rc"
 }
 
 cmd_check() {
@@ -787,10 +820,10 @@ cmd_check() {
   setup_password
   if [ "$remote" = 1 ]; then
     use_remote || die "no remote configured"; remote_online || die "remote unreachable"
-    restic check $(lim_args)   # structure only: data reads on Infrequent Access cost $0.01/GB
+    restic check --retry-lock 30m $(lim_args)   # structure only: data reads on Infrequent Access cost $0.01/GB
   else
     local_ready
-    if [ "$quick" = 1 ]; then restic check; else restic check --read-data-subset="$CHECK_SUBSET"; fi
+    if [ "$quick" = 1 ]; then restic check --retry-lock 30m; else restic check --retry-lock 30m --read-data-subset="$CHECK_SUBSET"; fi
   fi
 }
 
@@ -798,30 +831,52 @@ due() { # stamp-file days -> 0 when the stamp is missing or older than <days>
   local t; t=$(stamp "$1"); [ -z "$t" ] || [ $(( $(now) - t )) -ge $(( $2 * 86400 )) ]
 }
 
+REMOTE_BUDGET=${BAK_REMOTE_BUDGET:-6442450944}   # 6 GiB: well inside R2's 10 GB free Standard tier
+
+remote_size_refresh() { # cache the remote repo's stored size (index-only read, no data packs) and alert over budget
+  command -v python3 >/dev/null 2>&1 || return 0
+  local bytes
+  bytes=$(use_remote; restic stats --no-lock --mode raw-data --json $(lim_args) 2>/dev/null |
+    python3 -c 'import json,sys; print(int(json.load(sys.stdin).get("total_size",0)))') || return 1
+  [ -n "$bytes" ] || return 1
+  printf '%s %s\n' "$(now)" "$bytes" >"$STATE_DIR/remote-size"
+  if [ "$bytes" -gt "$REMOTE_BUDGET" ] && command -v notify-send >/dev/null 2>&1; then
+    notify-send -u critical "bak: R2 backup over budget" "$(human_bytes "$bytes") stored (budget $(human_bytes "$REMOTE_BUDGET")); see bak status" >/dev/null 2>&1 || true
+  fi
+}
+
+human_bytes() { awk -v b="$1" 'BEGIN { split("B KiB MiB GiB TiB", u); i = 1; while (b >= 1024 && i < 5) { b /= 1024; i++ } printf "%.1f %s", b, u[i] }'; }
+
 cmd_maintenance() {
   local rc=0
   NOTIFY_TAG=maintenance
   setup_password
+  # Wait for running backups instead of racing them (a Persistent timer fires at boot together with the other catch-ups).
+  lock_all_tags || { notify_fail maintenance; return 1; }
   say "== local: forget + prune + check"
   (cmd_forget) || rc=$?
   (cmd_check) || rc=$?
   if remote_cfg && remote_online; then
     exec 8>"$STATE_DIR/lock-remote"
-    if flock -n 8; then
+    if flock -w "${BAK_MAINT_LOCK_WAIT:-3600}" 8; then   # wait for a running push rather than skipping
       RESTIC_REPOSITORY=$REMOTE_REPO restic unlock >/dev/null 2>&1 || true
       say "== remote: forget (no prune), check structure"
       (cmd_forget --remote) || rc=$?
       (cmd_check --remote) || rc=$?
-      if due last-remote-prune.ts "${BAK_REMOTE_PRUNE_DAYS:-30}"; then
-        say "== remote: monthly prune (bounded repack so cold packs are not rewritten needlessly)"
-        if (use_remote; restic prune --max-unused "${BAK_REMOTE_MAX_UNUSED:-25%}" --max-repack-size "${BAK_REMOTE_MAX_REPACK:-1G}" $(lim_args)); then
+      if due last-remote-prune.ts "${BAK_REMOTE_PRUNE_DAYS:-7}"; then
+        # weekly: packs younger than the IA transition (90 d) are still Standard, so churn is freed before it goes cold
+        say "== remote: prune (bounded repack so cold packs are not rewritten needlessly)"
+        if (use_remote; restic prune --retry-lock 30m --max-unused "${BAK_REMOTE_MAX_UNUSED:-10%}" --max-repack-size "${BAK_REMOTE_MAX_REPACK:-1G}" $(lim_args)); then
           now >"$STATE_DIR/last-remote-prune.ts"
         else rc=1; fi
-        say "== remote: monthly 5% data check (reads cold packs: ~\$0.01/GB)"
-        (use_remote; restic check --read-data-subset=5% $(lim_args)) || rc=1
       fi
+      if due last-remote-datacheck.ts 30; then
+        say "== remote: monthly 5% data check (reads cold packs: ~\$0.01/GB)"
+        if (use_remote; restic check --retry-lock 30m --read-data-subset=5% $(lim_args)); then now >"$STATE_DIR/last-remote-datacheck.ts"; else rc=1; fi
+      fi
+      remote_size_refresh || true
     else
-      say "remote maintenance skipped: a push is running"
+      say "remote maintenance skipped: a push was still running after the wait"; rc=1
     fi
   else
     say "remote maintenance skipped (offline or not configured)"
@@ -898,6 +953,11 @@ cmd_status() {
     say "remote: $(printf '%s' "$REMOTE_REPO" | sed -E 's#(//)[^@/]*@#\1#')"
     if [ -n "$lp" ]; then say "  last successful push: $(ago "$lp") ago"; else say "  last successful push: never"; fi
     local la; la=$(stamp push-last-attempt.ts); [ -z "$la" ] || say "  last attempt: $(ago "$la") ago"
+    if [ -r "$STATE_DIR/remote-size" ]; then
+      local rs_t rs_b; read -r rs_t rs_b <"$STATE_DIR/remote-size"
+      if [ "$rs_b" -gt "$REMOTE_BUDGET" ]; then say "  stored: $(human_bytes "$rs_b") (measured $(ago "$rs_t") ago)  OVER BUDGET $(human_bytes "$REMOTE_BUDGET")"
+      else say "  stored: $(human_bytes "$rs_b") (measured $(ago "$rs_t") ago), budget $(human_bytes "$REMOTE_BUDGET")"; fi
+    fi
     local unp; unp=$(unpushed_ids | wc -l)
     if [ "$unp" -gt 0 ]; then
       local base; base=${lp:-$(stamp push-first-attempt.ts)}
@@ -1190,6 +1250,20 @@ main() {
     forget) cmd_forget "$@" ;;
     copy) cmd_copy ;;
     maintenance) cmd_maintenance ;;
+    restic) # [--remote] <restic args>...: run restic against the local (default) or remote repo with bak's credentials
+      setup_password
+      if [ "${1:-}" = --remote ]; then shift; use_remote || die "no remote configured"; remote_online || die "remote unreachable"
+      else local_ready; fi
+      restic "$@" ;;
+    forget-snapshot) # [--remote] <id>...: drop specific snapshots (no prune; local `bak forget` / maintenance reclaims space)
+      setup_password
+      if [ "${1:-}" = --remote ]; then shift; use_remote || die "no remote configured"; remote_online || die "remote unreachable"
+      else local_ready; fi
+      [ "$#" -gt 0 ] || die "forget-snapshot: give snapshot ids"
+      restic forget --retry-lock 30m "$@" ;;
+    wait-uptime) # <sec>: sleep until the machine has been up that long (used by bak-maintenance.service)
+      up=$(cut -d. -f1 /proc/uptime); want=${1:-900}
+      [ "$up" -ge "$want" ] || sleep $((want - up)) ;;
     restore) cmd_restore "$@" ;;
     adopt) cmd_adopt "$@" ;;
     drill) cmd_drill ;;

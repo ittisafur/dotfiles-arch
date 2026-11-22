@@ -1,8 +1,11 @@
 [Unit]
-Description=bak: weekly forget/prune/check (remote prune only monthly, bounded)
+Description=bak: weekly forget/prune/check (per-tag retention, bounded remote prune)
 
 [Service]
 Type=oneshot
+# A Persistent catch-up fires right at boot together with every other bak timer: let the boot burst settle first
+# (bak itself also waits on the backup/push locks, so this only keeps the desktop responsive).
+ExecStartPre=%h/.local/bin/bak wait-uptime 900
 ExecStart=%h/.local/bin/bak maintenance
 # Background work must never compete with the desktop.
 Nice=19
