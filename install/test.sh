@@ -644,7 +644,7 @@ fi
 
 # --- one-click / backup / VM rig (presence + syntax; behaviour is covered by install/vm) ---
 for _f in bin/.local/bin/secrets-export bin/.local/bin/secrets-import bin/.local/bin/bak bin/.local/bin/boot-publish bin/.local/bin/boot-otp-setup bin/.local/bin/sync-shutdown \
-  install/bootstrap.sh install/66-jupyter.sh install/ipython-nvim-markdown.py install/68-nvim.sh install/92-repos.sh install/93-backup.sh install/94-virt.sh \
+  install/bootstrap.sh install/66-jupyter.sh install/ipython-nvim-markdown.py install/68-nvim.sh install/92-repos.sh install/93-backup.sh install/94-virt.sh install/95-boot-agent.sh \
   install/vm/run.sh install/vm/test-run.sh; do
   if [ -f "$DOTFILES_ROOT/$_f" ]; then
     if case "$_f" in *.py) python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$DOTFILES_ROOT/$_f" 2>/dev/null ;; *) sh -n "$DOTFILES_ROOT/$_f" 2>/dev/null ;; esac; then ok "script $_f (syntax)"; else bad "syntax error: $_f"; fi
@@ -715,6 +715,16 @@ if [ -e "$HOME/.config/omarchy/extensions/omarchy-menu.jsonc" ] && \
   ok "omarchy menu routes shutdown/reboot through sync-shutdown"
 else
   bad "omarchy-menu.jsonc override missing (stow omarchy)"
+fi
+# boot-agent is built by module boot-agent; only exercise it when installed (read-only, no keys touched)
+if [ -x "$HOME/.local/bin/boot-agent" ]; then
+  if "$HOME/.local/bin/boot-agent" --help >/dev/null 2>&1; then
+    ok "boot-agent --help"
+  else
+    bad "boot-agent installed but --help fails"
+  fi
+else
+  warn "boot-agent not installed (module boot-agent; needs the boot repo from module repos)"
 fi
 if grep -Fq 'sync-status.sh' "$HOME/.config/omarchy/shell.json" 2>/dev/null; then
   ok "bar has the sync status module"

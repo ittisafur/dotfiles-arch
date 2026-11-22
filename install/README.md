@@ -127,6 +127,7 @@ Module `virt` sets up libvirt/qemu on the host.
 | `agent-skills` | Cross-link Omarchy + Cursor skills into Claude/Hermes/Codex |
 | `postgres` | Docker Postgres **18.6** (latest supported major); creds from `~/.env` |
 | `mysql` | Docker MySQL **9.7.4** LTS; creds from `~/.env` (`undefined` = full admin) |
+| `boot-agent` | Builds `apps/agent` of the boot repo (cloned by `repos`) with `cargo build --release --locked` and installs `~/.local/bin/boot-agent` (used by `bak push`). Rebuilds only when sources are newer; skips with a warning when the repo or cargo is missing; never fails the run. Env: `BOOT_REPO`, `BOOT_AGENT_PREFIX`, `BOOT_AGENT_NO_PKG=1`. Keys come from `~/.tokens`, never generated here |
 
 ## Agents
 

@@ -62,6 +62,7 @@ export DOTFILES_ROOT INSTALL_DIR
 . "$INSTALL_DIR/92-repos.sh"
 . "$INSTALL_DIR/93-backup.sh"
 . "$INSTALL_DIR/94-virt.sh"
+. "$INSTALL_DIR/95-boot-agent.sh"
 
 log "DOTFILES_ROOT=$DOTFILES_ROOT"
 log "SKIP=${SKIP:-<none>}"
@@ -71,7 +72,7 @@ PATH="$HOME/.local/bin:$PATH"
 export PATH
 
 # Ordered module list. Critical modules abort the run when they fail.
-MODULES="deps dirs dotfiles hypr bar tokens apps trackers tailscale remote-wsl passwords devtools jupyter nvim gcloud bash bengali cursor-agent claude-mem hermes claude-plugins claude-skills agent-skills postgres mysql repos backup virt"
+MODULES="deps dirs dotfiles hypr bar tokens apps trackers tailscale remote-wsl passwords devtools jupyter nvim gcloud bash bengali cursor-agent claude-mem hermes claude-plugins claude-skills agent-skills postgres mysql repos backup virt boot-agent"
 CRITICAL="deps dirs dotfiles"
 
 trap sudo_session_end EXIT
