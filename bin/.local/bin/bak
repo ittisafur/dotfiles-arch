@@ -8,7 +8,10 @@
 #   bak changed                       print space-separated tags whose sources look newer than last-$tag.ts (cheap; no restic dry-run)
 #   bak pending-bytes                 sum data_added_packed (else data_added) for local snapshots not yet in pushed.ids
 #   bak shutdown-push                 best-effort: push only if pending-bytes <= BAK_PUSH_DEFER_BYTES (default 800 MiB), else skip (for ExecStop)
-#   bak report [--dry-run]            POST the sync status (per-set last run/rc, last push) to the boot worker; --dry-run prints the JSON only
+#   bak report [--dry-run]            POST the sync status (per-set last run/rc/snapshots/size, unpushed git repos, R2 usage) to the boot
+#                                     worker; --dry-run prints the exact JSON only (no network, no token read)
+#   bak browse-push [args]            run `boot-agent browse-push [args]` (60 s timeout, log: <state>/browse-push.log); rc 0 stamps
+#                                     <state>/browse-last.ts. Also called best-effort after every successful `bak push`
 #   bak projects                      list project dirs auto-discovered outside the works roots (marker, size, git or not)
 #   bak status                        local snapshots, NOT-YET-PUSHED counts, last push age, background restore
 #   bak snapshots [--remote]
@@ -51,9 +54,17 @@
 #   BAK_KEEP_<TAG> (override one tag's retention)  BAK_MAINT_LOCK_WAIT (3600 s)  BAK_REMOTE_BUDGET (bytes, default 6 GiB)
 #   BAK_PUSH_DEFER_BYTES (838860800 = 800 MiB): sync-shutdown / bak shutdown-push skip a blocking push above this estimate
 #   BAK_SHUTDOWN_PUSH_SEC (90): hard timeout for bak shutdown-push
+#   BAK_BROWSE (0 = do not run `boot-agent browse-push` after a successful push)  BAK_BROWSE_TIMEOUT (60 s)
+#   BAK_TAG_SIZE_TTL (86400 s): max age of the cached per-tag size in <state>/tag-sizes.json  BAK_GIT_SCAN_TTL (21600 s)
 # Status report: `bak push` ends with a best-effort POST of a SyncReport to https://boot.levantarlabs.com/sync/status (10 s max,
 # a failure is one warn line, silent without ~/.tokens/.boot, skipped inside a VM unless BAK_STATUS_IN_VM=1). The bearer token
 # goes via curl stdin config (never argv) and only to that exact host over https; BAK_STATUS_URL may change the path, not the host.
+# Report payload (client "bak/2"): sets[tag]={lastRunTs,lastRc,snapshots,sizeBytes} (sizeBytes = restic raw-data size of the latest
+# snapshot of the tag, cached <=24 h in <state>/tag-sizes.json, refreshed by `bak maintenance` and lazily by the report within a ~6 s
+# budget, never while the repo is locked, omitted when unknown), unpushedRepos (<=20 paths relative to $HOME with unpushed commits or no
+# remote, from <state>/git-scan.tsv shared with `bak status`), remote={storedBytes,budgetBytes,measuredTs} from <state>/remote-size.
+# After a successful push `boot-agent browse-push` runs when the binary is in PATH (skipped in VMs like the report); its output goes to
+# <state>/browse-push.log and it never changes bak's exit code.
 # Secrets come from ~/.tokens/.restic_password .restic_repository .r2_access_key_id .r2_secret_access_key
 # (.restic_repository2). Values are never printed.
 
@@ -739,13 +750,132 @@ json_num() { # state file -> integer or null
   local v; v=$(stamp "$1"); case $v in ''|*[!0-9]*) printf null ;; *) printf '%s' "$v" ;; esac
 }
 
+# --- per-tag snapshot count + size cache (<state>/tag-sizes.json) ---
+
+tag_cache_refresh() { # budget_sec; best effort, silent. Skips when python3/local repo missing or the repo holds locks.
+  local budget=${1:-6}
+  command -v python3 >/dev/null 2>&1 && command -v restic >/dev/null 2>&1 && [ -d "$LOCAL_REPO" ] || return 0
+  [ -z "$(ls -A "$LOCAL_REPO/locks" 2>/dev/null)" ] || return 0
+  use_local
+  python3 - "$STATE_DIR/tag-sizes.json" "$budget" "$(now)" "${BAK_TAG_SIZE_TTL:-86400}" $ALL_TAGS <<'PY' 2>/dev/null || true
+import json, os, subprocess, sys, time
+path, budget, now, ttl = sys.argv[1], float(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+tags = sys.argv[5:]
+deadline = time.time() + budget
+def run(args):
+    left = deadline - time.time()
+    if left <= 0.5:
+        return None
+    try:
+        r = subprocess.run(["restic", "--no-lock"] + args, capture_output=True, timeout=left)
+        return json.loads(r.stdout) if r.returncode == 0 else None
+    except Exception:
+        return None
+try:
+    cache = json.load(open(path))
+    if not isinstance(cache, dict): cache = {}
+except Exception:
+    cache = {}
+snaps = run(["snapshots", "--json"])
+if snaps is None:
+    sys.exit(0)
+for t in tags:
+    mine = sorted((s for s in snaps if t in (s.get("tags") or [])), key=lambda s: s.get("time", ""))
+    e = cache.get(t) if isinstance(cache.get(t), dict) else {}
+    e["snapshots"] = len(mine)
+    if not mine:
+        e.pop("sizeBytes", None); e.pop("sizeTs", None); e.pop("id", None)
+    elif now - int(e.get("sizeTs", 0) or 0) >= ttl or "sizeBytes" not in e:
+        st = run(["stats", "--mode", "raw-data", "--json", mine[-1]["id"]])
+        if isinstance(st, dict) and isinstance(st.get("total_size"), int):
+            e["sizeBytes"] = st["total_size"]; e["sizeTs"] = now; e["id"] = mine[-1]["id"][:8]
+    cache[t] = e
+tmp = path + ".new"
+with open(tmp, "w") as f: json.dump(cache, f)
+os.replace(tmp, path)
+PY
+}
+
+tag_cache_get() { # -> lines "tag<TAB>snapshots<TAB>sizeBytes" ("-" when unknown); integers only
+  command -v python3 >/dev/null 2>&1 && [ -r "$STATE_DIR/tag-sizes.json" ] || return 0
+  python3 - "$STATE_DIR/tag-sizes.json" <<'PY' 2>/dev/null || true
+import json, sys
+try: c = json.load(open(sys.argv[1]))
+except Exception: sys.exit(0)
+def n(v): return str(v) if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else "-"
+for t, e in (c.items() if isinstance(c, dict) else []):
+    if isinstance(e, dict): print("%s\t%s\t%s" % (t, n(e.get("snapshots")), n(e.get("sizeBytes"))))
+PY
+}
+
+# --- git repos not safely pushed (shared by `bak status` and `bak report`) ---
+
+git_scan() { # stdout TSV: path<TAB>dirty<TAB>unpushed<TAB>hasremote(0|1) for every repo under the work roots
+  local gitdir r rem dirty unp p
+  while IFS= read -r -d '' gitdir; do
+    r=${gitdir%/.git}
+    rem=$(git_ro -C "$r" remote get-url origin 2>/dev/null || true)
+    dirty=$(git_ro -C "$r" status --porcelain 2>/dev/null | wc -l)
+    unp=$(git_ro -C "$r" log --oneline --branches --not --remotes 2>/dev/null | wc -l)
+    printf '%s\t%s\t%s\t%s\n' "$r" "$dirty" "$unp" "$([ -n "$rem" ] && echo 1 || echo 0)"
+  done < <(for p in $WORKS_ROOTS; do [ -d "$p" ] && find "$p" -maxdepth 5 \( -name node_modules -o -name vendor -o -name target -o -name python_modules \) -prune -o -type d -name .git -print0 2>/dev/null; done)
+}
+
+git_scan_cached() { # max_age_sec timeout_sec -> path of the TSV cache ("" when unavailable); rescans with a hard timeout when stale
+  local f=$STATE_DIR/git-scan.tsv age=999999999 m
+  if [ -r "$f" ]; then m=$(stat -c %Y "$f" 2>/dev/null || echo 0); age=$(( $(now) - m )); fi
+  if [ "$age" -gt "$1" ]; then
+    mkdir -p "$STATE_DIR" 2>/dev/null || true
+    if timeout "$2" "$0" git-scan >"$f.new" 2>/dev/null; then mv "$f.new" "$f"; else rm -f "$f.new"; fi
+  fi
+  [ -r "$f" ] && printf '%s' "$f" || true
+}
+
 status_json() {
-  local t sep= sets=
+  local t sep= sets= cnt sz rel line c1 c2 c3 c4 repos= rsep= nrep=0 remote= rt rb
+  declare -A SNAPS=() SIZES=()
+  while IFS=$'\t' read -r t cnt sz; do [ "$cnt" = - ] || SNAPS[$t]=$cnt; [ "$sz" = - ] || SIZES[$t]=$sz; done < <(tag_cache_get)
   for t in $ALL_TAGS; do
-    sets+="$sep\"$t\":{\"lastRunTs\":$(json_num "last-$t.ts"),\"lastRc\":$(json_num "last-$t.rc")}"; sep=,
+    sets+="$sep\"$t\":{\"lastRunTs\":$(json_num "last-$t.ts"),\"lastRc\":$(json_num "last-$t.rc")"
+    [ -z "${SNAPS[$t]:-}" ] || sets+=",\"snapshots\":${SNAPS[$t]}"
+    [ -z "${SIZES[$t]:-}" ] || sets+=",\"sizeBytes\":${SIZES[$t]}"
+    sets+="}"; sep=,
   done
-  printf '{"host":%s,"at":"%s","lastPushTs":%s,"sets":{%s},"client":"bak/1"}\n' \
-    "$(json_str "$BAK_HOST")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(json_num last-push.ts)" "$sets"
+  local gs; gs=$(git_scan_cached "${BAK_GIT_SCAN_TTL:-21600}" 10)
+  if [ -n "$gs" ]; then
+    while IFS=$'\t' read -r c1 c2 c3 c4 && [ "$nrep" -lt 20 ]; do
+      [ "$c3" -gt 0 ] 2>/dev/null || [ "$c4" = 0 ] || continue
+      case $c1 in "$HOME"/*) rel=${c1#"$HOME"/} ;; *) rel=$c1 ;; esac
+      repos+="$rsep$(json_str "$rel")"; rsep=,; nrep=$((nrep + 1))
+    done < <(sort -t$'\t' -k3,3nr "$gs")
+  fi
+  if [ -r "$STATE_DIR/remote-size" ]; then
+    read -r rt rb <"$STATE_DIR/remote-size" || true
+    case ${rt:-x}${rb:-x} in *[!0-9]*) ;; *) remote=",\"remote\":{\"storedBytes\":$rb,\"budgetBytes\":$REMOTE_BUDGET,\"measuredTs\":$rt}" ;; esac
+  fi
+  printf '{"host":%s,"at":"%s","lastPushTs":%s,"sets":{%s},"unpushedRepos":[%s]%s,"client":"bak/2"}\n' \
+    "$(json_str "$BAK_HOST")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(json_num last-push.ts)" "$sets" "$repos" "$remote"
+}
+
+# --- boot-agent browse-push hook ---
+
+browse_run() { # [args]: run boot-agent browse-push with a timeout, log to <state>/browse-push.log, stamp browse-last.ts on rc 0
+  command -v boot-agent >/dev/null 2>&1 || { warn "browse-push: boot-agent not in PATH"; return 127; }
+  mkdir -p "$STATE_DIR" 2>/dev/null || true
+  local rc=0 log=$STATE_DIR/browse-push.log
+  printf '== %s browse-push\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$log" 2>/dev/null || true
+  timeout --kill-after=5 "${BAK_BROWSE_TIMEOUT:-60}" boot-agent browse-push "$@" >>"$log" 2>&1 </dev/null || rc=$?
+  printf '== rc=%s\n' "$rc" >>"$log" 2>/dev/null || true
+  if [ "$rc" -eq 0 ]; then now >"$STATE_DIR/browse-last.ts"; fi
+  return "$rc"
+}
+
+browse_hook() { # automatic post-push call: best effort, always returns 0
+  [ "${BAK_BROWSE:-1}" != 0 ] || return 0
+  command -v boot-agent >/dev/null 2>&1 || return 0
+  if [ "${BAK_STATUS_IN_VM:-}" != 1 ] && command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet; then return 0; fi
+  browse_run || true
+  return 0
 }
 
 cmd_report() { # [--dry-run]; best effort: returns 0 on every failure
@@ -757,6 +887,7 @@ cmd_report() { # [--dry-run]; best effort: returns 0 on every failure
   tok=$(tok boot); [ -n "$tok" ] || return 0
   case $url in "$STATUS_ORIGIN"/*) ;; *) warn "status report skipped: BAK_STATUS_URL must be under $STATUS_ORIGIN/"; return 0 ;; esac
   command -v curl >/dev/null 2>&1 || { warn "status report skipped: curl missing"; return 0; }
+  if [ -n "${RESTIC_PASSWORD_FILE:-}${RESTIC_PASSWORD:-}" ] || [ -r "$TOKENS_DIR/.restic_password" ]; then setup_password; tag_cache_refresh 6 || true; fi
   body=$(status_json)
   code=$(printf 'header = "Authorization: Bearer %s"\n' "$tok" \
     | curl -sS -K - --proto '=https' --max-time 10 -o /dev/null -w '%{http_code}' -X POST \
@@ -881,6 +1012,7 @@ cmd_maintenance() {
   else
     say "remote maintenance skipped (offline or not configured)"
   fi
+  tag_cache_refresh 900 || true
   (cmd_copy) || rc=$?
   [ "$rc" -eq 0 ] || notify_fail maintenance
   return "$rc"
@@ -966,18 +1098,20 @@ cmd_status() {
   else
     say "remote: not configured (local-only)"
   fi
+  local bt; bt=$(stamp browse-last.ts)
+  if [ -n "$bt" ]; then say "browse: last push $(ago "$bt") ago"
+  elif [ -e "$STATE_DIR/browse-push.log" ]; then say "browse: no successful push yet (see $STATE_DIR/browse-push.log)"
+  else say "browse: not configured"; fi
   adopt_status_line learnings; adopt_status_line works; adopt_status_line browsers; adopt_status_line tabs; adopt_status_line media
   say "work not safely in git:"
-  local r gitdir seen=0 rem dirty unp2 p
-  while IFS= read -r -d '' gitdir; do
-    r=${gitdir%/.git}
-    rem=$(git_ro -C "$r" remote get-url origin 2>/dev/null || true)
-    dirty=$(git_ro -C "$r" status --porcelain 2>/dev/null | wc -l)
-    unp2=$(git_ro -C "$r" log --oneline --branches --not --remotes 2>/dev/null | wc -l)
-    if [ -z "$rem" ] || [ "$dirty" -gt 0 ] || [ "$unp2" -gt 0 ]; then
-      seen=1; printf '  %-60s %s dirty, %s unpushed%s\n' "${r/#$HOME/~}" "$dirty" "$unp2" "$([ -z "$rem" ] && echo ', NO REMOTE')"
+  local r seen=0 dirty unp2 hasrem p
+  mkdir -p "$STATE_DIR"
+  git_scan >"$STATE_DIR/git-scan.tsv.new" && mv "$STATE_DIR/git-scan.tsv.new" "$STATE_DIR/git-scan.tsv"
+  while IFS=$'\t' read -r r dirty unp2 hasrem; do
+    if [ "$hasrem" = 0 ] || [ "$dirty" -gt 0 ] || [ "$unp2" -gt 0 ]; then
+      seen=1; printf '  %-60s %s dirty, %s unpushed%s\n' "${r/#$HOME/~}" "$dirty" "$unp2" "$([ "$hasrem" = 0 ] && echo ', NO REMOTE')"
     fi
-  done < <(for p in $WORKS_ROOTS; do [ -d "$p" ] && find "$p" -maxdepth 5 \( -name node_modules -o -name vendor -o -name target -o -name python_modules \) -prune -o -type d -name .git -print0 2>/dev/null; done)
+  done <"$STATE_DIR/git-scan.tsv"
   [ "$seen" = 0 ] && say "  (none)"
   say "  (covered by the 'works' backup either way; this is about git history)"
   local pd pm pk pn=0
@@ -1238,7 +1372,11 @@ main() {
   case $c in
     init) cmd_init ;;
     run) cmd_run "$@" ;;
-    push) local prc=0; cmd_push || prc=$?; cmd_report || true; exit "$prc" ;;
+    push) local prc=0 lp0; lp0=$(stamp last-push.ts); cmd_push || prc=$?; cmd_report || true
+      [ "$prc" -ne 0 ] || [ "$(stamp last-push.ts)" = "$lp0" ] || browse_hook || true
+      exit "$prc" ;;
+    browse-push) browse_run "$@" ;;
+    git-scan) git_scan ;;
     changed) cmd_changed ;;
     pending-bytes) cmd_pending_bytes ;;
     shutdown-push) cmd_shutdown_push ;;
