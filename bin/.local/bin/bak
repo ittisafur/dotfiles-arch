@@ -24,7 +24,9 @@
 #   bak drill                         restore learnings to a scratch dir and verify it
 #   bak r2-setup [--apply]            Cloudflare bucket + 90-day Infrequent Access rule (dry-run by default)
 #
-# Tags: learnings (hourly) = every .notes dir, claude-mem (SQLite-safe copy), ~/.claude memory/plans, agent-skills
+# Tags: learnings (hourly) = every .notes dir, claude-mem (SQLite-safe copy), ~/.claude memory/plans, agent-skills,
+#                            Hindsight agent-memory DB (pg_dump + scratch-restore check + redacted JSONL export) and the mem0
+#                            trial's dumps pulled from WSL over ssh (BAK_HINDSIGHT_*, BAK_MEM0_SSH; best effort, never fatal)
 #       works     (daily)  = ~/Works ~/Projects ~/Documents ~/dotfiles incl. .git, minus dependency dirs, PLUS every
 #                            project dir found under $HOME outside those roots (git or not; see `bak projects`). A project
 #                            is a dir directly holding .git, package.json, pyproject.toml, Cargo.toml, go.mod, Makefile,
@@ -88,6 +90,14 @@ STATE_DIR=${BAK_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/bak}
 LOCAL_REPO=${BAK_LOCAL_REPO:-$STATE_DIR/local}
 STAGING=$STATE_DIR/staging
 CLAUDE_MEM_DIR=${BAK_CLAUDE_MEM_DIR:-$HOME/.claude-mem}
+# Agent-memory databases staged into the learnings tag (see "Hindsight + mem0 staging"):
+HS_CONTAINER=${BAK_HINDSIGHT_CONTAINER:-postgres18}        # Postgres container holding the `hindsight` database
+HS_APP_CONTAINER=${BAK_HINDSIGHT_APP:-hindsight-hindsight-1}  # only read for the image tag in the dump meta
+HS_DB=${BAK_HINDSIGHT_DB:-hindsight}
+HS_MIN_AGE=${BAK_HINDSIGHT_MIN_AGE:-21600}                 # s; a younger dump is reused (sync-shutdown sets 0)
+HS_EXPORT=${BAK_HINDSIGHT_EXPORT:-$HOME/Works/LevantarLabs/mem/stack/hindsight/export-hindsight.py}
+MEM0_SSH=${BAK_MEM0_SSH:-wsl}                              # ssh host running the mem0 stack ('none' disables)
+HS_STATE=$STATE_DIR/hindsight
 NOTES_ROOT=${BAK_NOTES_ROOT:-$HOME}
 BAK_HOST=${BAK_HOST:-$(hostname)}
 DOTFILES=${DOTFILES_ROOT:-$HOME/dotfiles}
@@ -196,7 +206,7 @@ guard_one() { # label path
   fi
 }
 
-guard_state_paths() { guard_one STATE_DIR "$STATE_DIR"; guard_one STAGING "$STAGING"; guard_one LOCAL_REPO "$LOCAL_REPO"; }
+guard_state_paths() { guard_one STATE_DIR "$STATE_DIR"; guard_one STAGING "$STAGING"; guard_one LOCAL_REPO "$LOCAL_REPO"; guard_one HINDSIGHT_STATE "$HS_STATE"; }
 
 setup_password() {
   guard_state_paths
@@ -302,8 +312,8 @@ tag_changed() { # tag -> 0 if dirty
       local -a roots=()
       while IFS= read -r -d '' p; do roots+=("$p"); done < <(find_notes_dirs)
       for p in $LEARN_PATHS "$CLAUDE_MEM_DIR"; do [ -e "$p" ] && roots+=("$p"); done
-      [ "${#roots[@]}" -gt 0 ] || return 1
-      find_newer_any "$stamp" "${roots[@]}"
+      [ "${#roots[@]}" -gt 0 ] || { hindsight_dirty; return; }
+      find_newer_any "$stamp" "${roots[@]}" || hindsight_dirty
       ;;
     works)
       local -a roots=()
@@ -476,7 +486,242 @@ stage_claude_mem() {
   else
     warn "no claude-mem dir at $CLAUDE_MEM_DIR (skipped)"
   fi
+  # Hindsight/mem0 copies live in $HS_STATE/out (persistent); hard-link them in (same filesystem, no data copy).
+  if [ -d "$HS_STATE/out" ]; then
+    cp -al "$HS_STATE/out" "$new/hindsight" 2>/dev/null || cp -a "$HS_STATE/out" "$new/hindsight"
+    chmod -R u+rwX,go-rwx "$new/hindsight"
+  fi
   rm -rf "$STAGING"; mv "$new" "$STAGING"
+}
+
+# ---------- Hindsight + mem0 staging (agent memory databases) ----------
+# Staged under $HS_STATE/out (persistent, so an unchanged DB is not dumped again) and hard-linked into
+# $STAGING/hindsight by stage_claude_mem, which makes it part of the `learnings` snapshot. Everything here is
+# best effort: a stopped container, an unreachable WSL box or a failed dump warns and keeps the previous copy;
+# it never fails the learnings run (sync-shutdown must not hang on it).
+
+HS_KEY_TABLES="memory_units documents chunks entities memory_links banks"
+HS_STATUS=skipped
+
+hs_up() { command -v docker >/dev/null 2>&1 && [ "$(docker inspect -f '{{.State.Running}}' "$HS_CONTAINER" 2>/dev/null)" = true ]; }
+hs_sh() { local s=$1; shift; docker exec "$HS_CONTAINER" sh -c "$s" sh "$@"; }   # $1.. inside; $POSTGRES_USER from the container
+hs_sql() { hs_sh 'psql -U "$POSTGRES_USER" -d "$1" -Atc "$2"' "$1" "$2"; }       # db sql -> tuples only
+
+hindsight_sig() { # cheap change signature: facts + newest update + documents; empty when unavailable
+  hs_up || return 1
+  hs_sql "$HS_DB" "select count(*)||':'||coalesce(max(updated_at)::text,'')||':'||(select count(*) from documents) from memory_units" 2>/dev/null | head -n1
+}
+
+hindsight_dirty() { # 0 when the data changed since the last staged dump (silent when the DB is unavailable)
+  local cur last
+  cur=$(hindsight_sig 2>/dev/null) || return 1
+  [ -n "$cur" ] || return 1
+  last=$(cat "$HS_STATE/last.sig" 2>/dev/null || true)
+  [ "$cur" != "$last" ]
+}
+
+hs_counts() { # db -> "table<TAB>count" for the key tables
+  local t n
+  for t in $HS_KEY_TABLES; do
+    n=$(hs_sql "$1" "select count(*) from $t" 2>/dev/null | head -n1)
+    printf '%s\t%s\n' "$t" "${n:-?}"
+  done
+}
+
+# Restores a dump exactly like RESTORE.txt documents it (extension first, objects owned by role hindsight) into a
+# scratch database, prints the key-table counts, and always drops the scratch database again.
+hs_scratch_restore() { # dumpfile scratch_db
+  local dump=$1 db=$2 rc=0
+  hs_sh 'dropdb -U "$POSTGRES_USER" --if-exists "$1" && createdb -U "$POSTGRES_USER" -O hindsight "$1" && psql -U "$POSTGRES_USER" -d "$1" -qc "CREATE EXTENSION IF NOT EXISTS vector"' "$db" >/dev/null 2>&1 || return 1
+  # PGOPTIONS: postgres18 has only 64 MB /dev/shm; parallel HNSW index builds overflow it ("No space left on device").
+  # pg_restore exits 1 on the one expected error (role hindsight may not COMMENT on the superuser-owned vector
+  # extension), so judge its stderr: no error other than that one, and every key table readable afterwards.
+  local err cnt
+  err=$(docker exec -i "$HS_CONTAINER" sh -c 'PGOPTIONS="-c max_parallel_maintenance_workers=0" pg_restore -U "$POSTGRES_USER" --no-owner --role=hindsight -d "$1"' sh "$db" <"$dump" 2>&1 >/dev/null || true)
+  if [ "$(printf '%s\n' "$err" | grep -c '^pg_restore: error:')" -le "$(printf '%s\n' "$err" | grep -c 'must be owner of extension')" ]; then
+    cnt=$(hs_counts "$db")
+    case $cnt in *$'\t?'*) rc=1 ;; *) printf '%s\n' "$cnt" ;; esac
+  else
+    rc=1
+  fi
+  hs_sh 'dropdb -U "$POSTGRES_USER" --if-exists "$1"' "$db" >/dev/null 2>&1 || true
+  return "$rc"
+}
+
+hs_file_age() { # file-with-epoch -> "5m"/"3h" or "unknown"
+  local ts; ts=$(cat "$1" 2>/dev/null || true)
+  if [ -n "$ts" ]; then ago "$ts"; else printf 'unknown'; fi
+}
+
+hs_stage_db() {
+  local out=$HS_STATE/out sig last_sig last_ts age tmp toc counts ex_lines img vec rev
+  if ! hs_up; then
+    if [ -f "$out/hindsight.dump" ]; then
+      warn "hindsight: container '$HS_CONTAINER' is not running; keeping the previous staged dump ($(hs_file_age "$HS_STATE/last.ts") old)"
+      HS_STATUS=stale
+    else
+      warn "hindsight: container '$HS_CONTAINER' is not running and there is no previous dump (nothing staged)"
+      HS_STATUS=missing
+    fi
+    return 0
+  fi
+  sig=$(hindsight_sig 2>/dev/null || true)
+  last_sig=$(cat "$HS_STATE/last.sig" 2>/dev/null || true); last_ts=$(cat "$HS_STATE/last.ts" 2>/dev/null || true)
+  if [ -f "$out/hindsight.dump" ] && [ -n "$last_ts" ]; then
+    age=$(( $(now) - last_ts ))
+    if [ -n "$sig" ] && [ "$sig" = "$last_sig" ]; then
+      say "hindsight: unchanged since the last dump ($(ago "$last_ts") ago), reusing"; HS_STATUS=ok; return 0
+    fi
+    if [ "$age" -lt "$HS_MIN_AGE" ]; then
+      say "hindsight: last dump is $(ago "$last_ts") old (< ${HS_MIN_AGE}s min age), reusing"; HS_STATUS=ok; return 0
+    fi
+  fi
+  tmp=$(mktemp -d "$HS_STATE/dump.XXXXXX"); TMPDIRS+=("$tmp")
+  if ! docker exec "$HS_CONTAINER" sh -c 'pg_dump -U "$POSTGRES_USER" -Fc --no-owner --no-privileges "$1"' sh "$HS_DB" >"$tmp/hindsight.dump" 2>"$tmp/dump.err"; then
+    warn "hindsight: pg_dump failed ($(tail -n1 "$tmp/dump.err" | cut -c1-120)); keeping the previous dump"; HS_STATUS=stale; return 0
+  fi
+  toc=$(docker exec -i "$HS_CONTAINER" pg_restore -l <"$tmp/hindsight.dump" 2>/dev/null || true)
+  if [ "$(printf '%s\n' "$toc" | wc -l)" -lt 20 ] || ! printf '%s\n' "$toc" | grep -q 'TABLE DATA public memory_units'; then
+    warn "hindsight: the new dump has no usable table of contents; keeping the previous dump"; HS_STATUS=stale; return 0
+  fi
+  if [ "${BAK_HINDSIGHT_VERIFY:-1}" = 1 ]; then
+    # prove the dump restores (scratch database) and take the row counts from the restored copy, so they match the dump exactly
+    if ! counts=$(hs_scratch_restore "$tmp/hindsight.dump" "hs_stage_$$"); then
+      warn "hindsight: scratch restore of the new dump failed; keeping the previous dump"; HS_STATUS=stale; return 0
+    fi
+  else
+    counts=$(hs_counts "$HS_DB")
+  fi
+  printf '%s\n' "$counts" >"$tmp/hindsight.rowcounts.tsv"
+  if [ -r "$HS_EXPORT" ] && command -v python3 >/dev/null 2>&1; then
+    if python3 "$HS_EXPORT" export --out "$tmp/hindsight-memories.jsonl" >"$tmp/export.log" 2>&1; then
+      say "hindsight: $(grep -h '^exported' "$tmp/export.log" | head -n1 | sed 's/ -> .*//')"
+    else
+      warn "hindsight: portable export failed ($(grep -hiE 'abort|error|leak' "$tmp/export.log" | tail -n1 | cut -c1-100)); the dump is still staged"
+      rm -f "$tmp/hindsight-memories.jsonl"
+    fi
+  else
+    warn "hindsight: export script not found ($HS_EXPORT); portable export skipped"
+  fi
+  mkdir -p "$out/meta"
+  mv -f "$tmp/hindsight.dump" "$out/hindsight.dump"
+  [ ! -f "$tmp/hindsight-memories.jsonl" ] || mv -f "$tmp/hindsight-memories.jsonl" "$out/hindsight-memories.jsonl"
+  mv -f "$tmp/hindsight.rowcounts.tsv" "$out/meta/hindsight.rowcounts.tsv"
+  ex_lines=$( [ -f "$out/hindsight-memories.jsonl" ] && wc -l <"$out/hindsight-memories.jsonl" || echo 0 )
+  img=$(docker inspect -f '{{.Config.Image}}' "$HS_APP_CONTAINER" 2>/dev/null || echo unknown)
+  vec=$(hs_sql "$HS_DB" "select extversion from pg_extension where extname='vector'" 2>/dev/null | head -n1)
+  rev=$(hs_sql "$HS_DB" "select version_num from alembic_version" 2>/dev/null | head -n1)
+  {
+    printf 'epoch=%s\n' "$(now)"
+    printf 'staged_at=%s\n' "$(date -u +%FT%TZ)"
+    printf 'bytes=%s\n' "$(stat -c %s "$out/hindsight.dump")"
+    printf 'sha256=%s\n' "$(sha256sum "$out/hindsight.dump" | cut -d' ' -f1)"
+    printf 'alembic=%s\npgvector=%s\nimage=%s\n' "${rev:-?}" "${vec:-?}" "$img"
+    printf 'verified_restore=%s\n' "${BAK_HINDSIGHT_VERIFY:-1}"
+    printf 'jsonl_lines=%s\n' "$ex_lines"
+    printf 'sig=%s\n' "${sig:-}"
+  } >"$out/meta/hindsight.meta.new" && mv -f "$out/meta/hindsight.meta.new" "$out/meta/hindsight.meta"
+  printf '%s\n' "${sig:-}" >"$HS_STATE/last.sig"; now >"$HS_STATE/last.ts"
+  say "hindsight: staged dump $(human_bytes "$(stat -c %s "$out/hindsight.dump")"), restore verified, $(awk -F'\t' '$1=="memory_units"{print $2}' "$out/meta/hindsight.rowcounts.tsv") memory units"
+  HS_STATUS=ok
+}
+
+hs_ssh() { ssh -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 "$MEM0_SSH" bash -s; }
+
+hs_stage_mem0() { # best effort: mem0 runs on another box (no bak/restic there), so Omarchy pulls its dumps over ssh
+  { [ -n "$MEM0_SSH" ] && [ "$MEM0_SSH" != none ]; } || return 0
+  local out=$HS_STATE/out/mem0 tmp last
+  last=$(cat "$HS_STATE/mem0.ts" 2>/dev/null || true)
+  if [ -f "$out/pg_dumpall.sql" ] && [ -n "$last" ] && [ $(( $(now) - last )) -lt "$HS_MIN_AGE" ]; then
+    say "mem0: last dump is $(ago "$last") old, reusing"; return 0
+  fi
+  tmp=$(mktemp -d "$HS_STATE/mem0.XXXXXX"); TMPDIRS+=("$tmp")
+  if ! hs_ssh >"$tmp/pg_dumpall.sql" 2>"$tmp/ssh.err" <<'REMOTE'
+cd ~/Works/LevantarLabs/mem/stack && docker compose exec -T postgres sh -c 'pg_dumpall -U "$POSTGRES_USER"'
+REMOTE
+  then
+    warn "mem0: could not dump over ssh '$MEM0_SSH' ($(tail -n1 "$tmp/ssh.err" | cut -c1-100)); keeping the previous copy"; return 0
+  fi
+  if ! tail -n 3 "$tmp/pg_dumpall.sql" | grep -q 'database cluster dump complete' || [ "$(stat -c %s "$tmp/pg_dumpall.sql")" -lt 1024 ]; then
+    warn "mem0: the dump looks incomplete; keeping the previous copy"; return 0
+  fi
+  # history.db is a live SQLite file: take a consistent copy with SQLite's backup API inside the container
+  if hs_ssh >"$tmp/history.db" 2>/dev/null <<'REMOTE'
+cd ~/Works/LevantarLabs/mem/stack && docker compose exec -T mem0 python -c "
+import os, sqlite3, sys
+s = sqlite3.connect('file:/app/history/history.db?mode=ro', uri=True); d = sqlite3.connect('/tmp/bak-history.db'); s.backup(d); d.close()
+sys.stdout.buffer.write(open('/tmp/bak-history.db', 'rb').read()); os.remove('/tmp/bak-history.db')"
+REMOTE
+  then
+    if [ "$(sqlite3 -readonly "$tmp/history.db" 'PRAGMA integrity_check;' 2>/dev/null | head -n1)" != ok ]; then
+      warn "mem0: history.db copy failed its integrity check (left out)"; rm -f "$tmp/history.db"
+    fi
+  else
+    warn "mem0: history.db could not be copied (left out)"; rm -f "$tmp/history.db"
+  fi
+  mkdir -p "$out"
+  mv -f "$tmp/pg_dumpall.sql" "$out/pg_dumpall.sql"
+  if [ -f "$tmp/history.db" ]; then mv -f "$tmp/history.db" "$out/history.db"; else rm -f "$out/history.db"; fi
+  { printf 'epoch=%s\nstaged_at=%s\nhost=%s\n' "$(now)" "$(date -u +%FT%TZ)" "$MEM0_SSH"
+    printf 'bytes=%s\nsha256=%s\n' "$(stat -c %s "$out/pg_dumpall.sql")" "$(sha256sum "$out/pg_dumpall.sql" | cut -d' ' -f1)"; } >"$out/meta"
+  now >"$HS_STATE/mem0.ts"
+  say "mem0: staged dump $(human_bytes "$(stat -c %s "$out/pg_dumpall.sql")") from $MEM0_SSH"
+}
+
+hs_write_restore_txt() {
+  local f=$HS_STATE/out/RESTORE.txt
+  cat >"$f.new" <<'EOF'
+Agent-memory backup (staged by `bak`, tag learnings). Everything here is encrypted by the restic repository.
+
+Files
+  hindsight.dump              pg_dump -Fc of database "hindsight" (exact copy of the Hindsight bank)
+  hindsight-memories.jsonl    portable, secret-redacted export of every memory unit (works without Hindsight)
+  meta/hindsight.meta         when it was taken, sha256, size, Hindsight image, pgvector + alembic versions
+  meta/hindsight.rowcounts.tsv  row counts of the restored copy (what `bak drill` compares against)
+  mem0/pg_dumpall.sql, mem0/history.db   the self-hosted mem0 trial on the WSL box (pulled over ssh)
+
+Get the files back:  bak adopt learnings   (writes them to ~/.local/state/bak/restored/hindsight/; never loads a database)
+
+Restore Hindsight (exact). Needs the Postgres container with pgvector (postgres18, image pgvector/pgvector:*-pg18):
+  PW=$(cat ~/.tokens/hindsight/db)
+  docker exec -i postgres18 sh -c 'psql -U "$POSTGRES_USER" -d postgres' <<SQL
+  CREATE ROLE hindsight LOGIN PASSWORD '$PW';
+  CREATE DATABASE hindsight OWNER hindsight;
+  SQL
+  docker exec postgres18 sh -c 'psql -U "$POSTGRES_USER" -d hindsight -c "CREATE EXTENSION IF NOT EXISTS vector"'
+  docker exec -i postgres18 sh -c 'PGOPTIONS="-c max_parallel_maintenance_workers=0" pg_restore -U "$POSTGRES_USER" --no-owner --role=hindsight -d hindsight' < hindsight.dump
+  # exactly one error is expected and harmless: "must be owner of extension vector" (COMMENT ON EXTENSION)
+  cd ~/Works/LevantarLabs/mem/stack/hindsight && ./up.sh      # same image tag as meta/hindsight.meta -> image=
+
+Fallback if the dump cannot be restored (runs LLM extraction again, so it is slow and costs tokens):
+  ./export-hindsight.py import hindsight-memories.jsonl --bank core-memories-ittisafur
+
+Restore mem0 (trial stack, on the WSL box, stack already started with ./up.sh):
+  docker compose exec -T postgres psql -U postgres -f - < mem0/pg_dumpall.sql     # role/db "already exists" notices are fine
+  docker compose cp mem0/history.db mem0:/app/history/history.db && docker compose restart mem0
+EOF
+  if cmp -s "$f.new" "$f" 2>/dev/null; then rm -f "$f.new"; else mv -f "$f.new" "$f"; fi
+}
+
+stage_hindsight() { # never fails; leaves $HS_STATE/out ready for stage_claude_mem to link in
+  HS_STATUS=skipped
+  if ! { mkdir -p "$HS_STATE/out/meta" && chmod 700 "$HS_STATE" "$HS_STATE/out" "$HS_STATE/out/meta"; } 2>/dev/null; then
+    warn "hindsight: cannot create $HS_STATE (skipped)"; return 0
+  fi
+  hs_stage_db || true
+  hs_stage_mem0 || true
+  hs_write_restore_txt || true
+  return 0
+}
+
+status_hindsight() {
+  local m=$HS_STATE/out/meta/hindsight.meta ep b mu
+  if [ ! -r "$m" ]; then say "  hindsight dump: none staged yet (bak run learnings)"; return 0; fi
+  ep=$(sed -n 's/^epoch=//p' "$m"); b=$(sed -n 's/^bytes=//p' "$m")
+  mu=$(awk -F'\t' '$1=="memory_units"{print $2}' "$HS_STATE/out/meta/hindsight.rowcounts.tsv" 2>/dev/null)
+  say "  hindsight dump: $(ago "$ep") ago, $(human_bytes "$b"), ${mu:-?} memory units, $(sed -n 's/^jsonl_lines=//p' "$m") exported lines"
+  [ -r "$HS_STATE/out/mem0/meta" ] && say "  mem0 dump: $(ago "$(sed -n 's/^epoch=//p' "$HS_STATE/out/mem0/meta")") ago"
+  return 0
 }
 
 # ---------- project discovery (works) ----------
@@ -567,6 +812,7 @@ backup_tag() { # tag dry-run(0/1)  — runs against the LOCAL repo only
   [ "$dry" = 1 ] && args+=(--dry-run -vv)
   case $tag in
     learnings)
+      stage_hindsight
       stage_claude_mem
       list=$(mktemp "$STATE_DIR/list.XXXXXX")
       { find_notes_dirs; for p in $LEARN_PATHS "$STAGING"; do [ -e "$p" ] && printf '%s\0' "$p"; done; } >"$list"
@@ -578,6 +824,11 @@ backup_tag() { # tag dry-run(0/1)  — runs against the LOCAL repo only
         # Guard: excludes (e.g. a .cache component in the state path) must never silently drop the DB copies.
         if ! restic ls latest --tag learnings --host "$BAK_HOST" "$STAGING/meta/home" 2>/dev/null | grep -q 'meta/home$'; then
           warn "learnings snapshot is MISSING the staged claude-mem copies ($STAGING) — an exclude pattern matched the state dir"
+          rc=1
+        fi
+        if [ -f "$HS_STATE/out/hindsight.dump" ] &&
+           ! restic ls latest --tag learnings --host "$BAK_HOST" "$STAGING/hindsight" 2>/dev/null | grep -q 'hindsight/hindsight.dump$'; then
+          warn "learnings snapshot is MISSING the staged Hindsight dump ($STAGING/hindsight) — an exclude pattern matched the state dir"
           rc=1
         fi
       fi
@@ -1119,6 +1370,7 @@ cmd_status() {
   else
     say "  (no local repository yet — bak run creates it)"; stale=1
   fi
+  status_hindsight
   if remote_cfg; then
     local lp; lp=$(stamp last-push.ts)
     say "remote: $(printf '%s' "$REMOTE_REPO" | sed -E 's#(//)[^@/]*@#\1#')"
@@ -1287,6 +1539,13 @@ adopt_once() { # one restore+merge attempt; run in a subshell (die only ends the
     done < <(find "$tmp/_staging/claude-mem" -type f -print0)
     say "claude-mem: restored $n file(s) into $CLAUDE_MEM_DIR (existing kept). Restart the worker."
   fi
+  if [ -d "$tmp/_staging/hindsight" ]; then
+    # Never loaded into a database automatically: the files are handed over with the exact commands (RESTORE.txt).
+    rm -rf "$STATE_DIR/restored/hindsight"; mkdir -p "$STATE_DIR/restored"
+    cp -a "$tmp/_staging/hindsight" "$STATE_DIR/restored/hindsight"; chmod -R u+rwX,go-rwx "$STATE_DIR/restored"
+    say "hindsight: backup files restored to $STATE_DIR/restored/hindsight (NOT loaded into any database)."
+    say "  To load them: cat $STATE_DIR/restored/hindsight/RESTORE.txt"
+  fi
 }
 
 write_status() { # file k=v...
@@ -1337,6 +1596,41 @@ cmd_adopt() {
   adopt_once_fg
 }
 
+drill_hindsight() { # restored-tree-root; prints findings, returns 1 on a failed check
+  local tmp=$1 hd=$1$STAGING/hindsight m bad=0 want got scratch n rc cnt
+  m=$hd/meta/hindsight.meta
+  if [ ! -d "$hd" ]; then
+    if hs_up; then say "  Hindsight data is MISSING from the snapshot"; return 1; fi
+    say "  no Hindsight data in the snapshot and no '$HS_CONTAINER' here (skipped)"; return 0
+  fi
+  [ -r "$m" ] || { say "  meta/hindsight.meta MISSING"; return 1; }
+  want=$(sed -n 's/^sha256=//p' "$m"); got=$(sha256sum "$hd/hindsight.dump" 2>/dev/null | cut -d' ' -f1)
+  if [ -n "$want" ] && [ "$want" = "$got" ]; then say "  dump sha256 matches meta ($(human_bytes "$(stat -c %s "$hd/hindsight.dump")"))"; else say "  DUMP SHA256 MISMATCH"; bad=1; fi
+  if hs_up; then
+    scratch=hs_drill_$(now)
+    if cnt=$(hs_scratch_restore "$hd/hindsight.dump" "$scratch"); then
+      if [ "$cnt" = "$(cat "$hd/meta/hindsight.rowcounts.tsv" 2>/dev/null)" ]; then
+        say "  restored into scratch db $scratch, row counts match the dump-time record ($(printf '%s\n' "$cnt" | wc -l) tables); scratch db dropped"
+      else say "  ROW COUNT MISMATCH after scratch restore"; bad=1; fi
+    else say "  SCRATCH RESTORE FAILED"; bad=1; fi
+  else
+    say "  no '$HS_CONTAINER' here: restore test skipped (files only)"
+  fi
+  if [ -f "$hd/hindsight-memories.jsonl" ]; then
+    n=$(wc -l <"$hd/hindsight-memories.jsonl")
+    if [ "$n" = "$(sed -n 's/^jsonl_lines=//p' "$m")" ]; then say "  portable export: $n lines (matches meta)"; else say "  PORTABLE EXPORT line count differs from meta"; bad=1; fi
+    rc=$(grep -cE 'sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.|-----BEGIN [A-Z ]*PRIVATE KEY' "$hd/hindsight-memories.jsonl" || true)
+    if [ "${rc:-0}" = 0 ]; then say "  export leak scan: clean"; else say "  EXPORT LEAK SCAN: $rc line(s) look like secrets"; bad=1; fi
+  else say "  portable export missing from the snapshot"; bad=1; fi
+  if [ -f "$hd/mem0/pg_dumpall.sql" ]; then
+    if tail -n 3 "$hd/mem0/pg_dumpall.sql" | grep -q 'database cluster dump complete'; then say "  mem0 pg_dumpall complete ($(human_bytes "$(stat -c %s "$hd/mem0/pg_dumpall.sql")"))"; else say "  MEM0 DUMP INCOMPLETE"; bad=1; fi
+    if [ -f "$hd/mem0/history.db" ]; then
+      [ "$(sqlite3 -readonly "$hd/mem0/history.db" 'PRAGMA integrity_check;' | head -n1)" = ok ] && say "  mem0 history.db integrity ok" || { say "  MEM0 history.db FAILED integrity_check"; bad=1; }
+    fi
+  else say "  no mem0 copy in the snapshot (WSL was unreachable or mem0 is retired)"; fi
+  return "$bad"
+}
+
 cmd_drill() {
   setup_password; local_ready
   local tmp fail=0 d n db res
@@ -1356,6 +1650,8 @@ cmd_drill() {
     if sqlite_tables_counts "$db" | diff -q - "$tmp$STAGING/meta/rowcounts.tsv" >/dev/null; then say "  row counts match staging record ($(wc -l <"$tmp$STAGING/meta/rowcounts.tsv") tables)"
     else say "  ROW COUNT MISMATCH vs staging record"; fail=1; fi
   else say "  claude-mem.db missing from snapshot"; fail=1; fi
+  say "== hindsight / mem0"
+  drill_hindsight "$tmp" || fail=1
   say "$([ "$fail" = 0 ] && echo 'drill: PASS' || echo 'drill: FAIL')"
   return "$fail"
 }

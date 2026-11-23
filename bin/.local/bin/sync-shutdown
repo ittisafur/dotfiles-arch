@@ -26,6 +26,8 @@ SYNC_ONLY=${SYNC_SHUTDOWN_SYNC_ONLY:-}
 BAK=${BAK_BIN:-$HOME/.local/bin/bak}
 STATE=${BAK_STATE_DIR:-$HOME/.local/state/bak}
 DEFER=${BAK_PUSH_DEFER_BYTES:-838860800}
+# Last chance before power-off: always take a fresh Hindsight dump when the data changed (the hourly timer reuses dumps younger than 6 h).
+export BAK_HINDSIGHT_MIN_AGE=0
 LOG=$STATE/sync-shutdown.log
 mkdir -p "$STATE"
 
