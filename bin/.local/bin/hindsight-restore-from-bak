@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Load Hindsight database from files left by `bak adopt learnings` (never run automatically).
+#
+#   hindsight-restore-from-bak [dir]
+#
+# Default dir: ~/.local/state/bak/restored/hindsight
+# Requires: docker container postgres18 running, ~/.tokens/hindsight/db
+#
+set -euo pipefail
+
+DIR=${1:-${BAK_STATE_DIR:-$HOME/.local/state/bak}/restored/hindsight}
+HS_CONTAINER=${BAK_HINDSIGHT_CONTAINER:-postgres18}
+HS_DB=${BAK_HINDSIGHT_DB:-hindsight}
+STACK=${HINDSIGHT_STACK:-$HOME/Works/LevantarLabs/mem/stack/hindsight}
+
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+[ -d "$DIR" ] || die "no directory: $DIR (run: bak adopt learnings)"
+[ -f "$DIR/hindsight.dump" ] || die "missing $DIR/hindsight.dump"
+[ -r "$HOME/.tokens/hindsight/db" ] || die "no ~/.tokens/hindsight/db"
+
+if ! docker ps --format '{{.Names}}' | grep -qx "$HS_CONTAINER"; then
+  die "container $HS_CONTAINER not running (start stack: cd $STACK && ./up.sh)"
+fi
+
+PW=$(tr -d '\n' <"$HOME/.tokens/hindsight/db")
+
+say() { printf '%s\n' "$*"; }
+
+say "creating role and database $HS_DB (idempotent notices ok)"
+docker exec -i "$HS_CONTAINER" sh -c 'psql -U "$POSTGRES_USER" -d postgres' <<SQL
+DO \$\$ BEGIN
+  CREATE ROLE hindsight LOGIN PASSWORD '$PW';
+EXCEPTION WHEN duplicate_object THEN NULL; END \$\$;
+SELECT 'CREATE DATABASE $HS_DB OWNER hindsight' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '$HS_DB')\gexec
+SQL
+
+docker exec "$HS_CONTAINER" sh -c 'psql -U "$POSTGRES_USER" -d '"$HS_DB"' -qc "CREATE EXTENSION IF NOT EXISTS vector"'
+
+say "restoring dump (one COMMENT ON EXTENSION error is expected)"
+set +e
+docker exec -i "$HS_CONTAINER" sh -c 'PGOPTIONS="-c max_parallel_maintenance_workers=0" pg_restore -U "$POSTGRES_USER" --no-owner --role=hindsight -d '"$HS_DB" \
+  <"$DIR/hindsight.dump"
+rc=$?
+set -e
+[ "$rc" -le 1 ] || die "pg_restore failed (rc=$rc)"
+
+if [ -x "$STACK/up.sh" ]; then
+  say "restarting Hindsight app (./up.sh)"
+  (cd "$STACK" && ./up.sh) || say "warn: ./up.sh reported issues"
+fi
+
+say "done. Verify: curl -s http://127.0.0.1:${HINDSIGHT_PORT:-8888}/health || docker compose ps"

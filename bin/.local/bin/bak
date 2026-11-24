@@ -1159,11 +1159,23 @@ browse_run() { # [args]: run boot-agent browse-push with a timeout, log to <stat
   return "$rc"
 }
 
+history_browse_run() {
+  command -v boot-history-push >/dev/null 2>&1 || return 0
+  mkdir -p "$STATE_DIR" 2>/dev/null || true
+  local rc=0 log=$STATE_DIR/history-browse-push.log
+  printf '== %s history-browse-push\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$log" 2>/dev/null || true
+  timeout --kill-after=5 "${BAK_HISTORY_BROWSE_TIMEOUT:-90}" boot-history-push >>"$log" 2>&1 </dev/null || rc=$?
+  printf '== rc=%s\n' "$rc" >>"$log" 2>/dev/null || true
+  return 0
+}
+
 browse_hook() { # automatic post-push call: best effort, always returns 0
   [ "${BAK_BROWSE:-1}" != 0 ] || return 0
   command -v boot-agent >/dev/null 2>&1 || return 0
   if [ "${BAK_STATUS_IN_VM:-}" != 1 ] && command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet; then return 0; fi
   browse_run || true
+  [ "${BAK_HISTORY_BROWSE:-1}" != 0 ] || return 0
+  history_browse_run || true
   return 0
 }
 

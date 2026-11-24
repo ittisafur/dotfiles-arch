@@ -1,0 +1,86 @@
+#!/bin/sh
+# Encrypt browsing History/Bookmarks from bak history-stage and PUT to boot-worker (levantar-browse).
+# Same trust model as boot-agent browse-push: age to ~/.tokens/.browse_recipient, bearer ~/.tokens/.boot
+#
+#   boot-history-push [--dry-run]
+#
+set -eu
+
+dry=0
+[ "${1:-}" = --dry-run ] && dry=1
+
+HOME=${HOME:-/home/undefined}
+STATE=${BAK_STATE_DIR:-$HOME/.local/state/bak}
+STAGE=$STATE/history-stage
+RECIPIENT=${BOOT_AGENT_RECIPIENT_FILE:-$HOME/.tokens/.browse_recipient}
+TOKEN=${BOOT_AGENT_TOKEN_FILE:-$HOME/.tokens/.boot}
+BOOT_URL=${BOOT_URL:-https://boot.levantarlabs.com}
+EXPORT=${BAK_HISTORY_EXPORT:-$HOME/dotfiles/restic/.config/backup/history-browse-export.py}
+STATE_JSON=$STATE/browse-history-state.json
+
+sanitize_host() {
+  h=$(hostname 2>/dev/null || echo pc)
+  printf '%s' "$h" | tr -c 'A-Za-z0-9._-' '-' | sed 's/\.\.*/-/g; s/^\.//; s/\.$//'
+  [ -n "$h" ] || printf '%s' pc
+}
+host=$(sanitize_host | head -c 64)
+
+now=$(date +%s)
+day=$(date -u +%Y-%m-%d)
+key="history/$host/$day.json.age"
+
+[ -d "$STAGE" ] || { echo "boot-history-push: no $STAGE (run: bak run history)" >&2; exit 0; }
+[ -r "$EXPORT" ] || { echo "boot-history-push: missing $EXPORT" >&2; exit 1; }
+[ -r "$RECIPIENT" ] || { echo "boot-history-push: no recipient (boot-agent keygen)" >&2; exit 0; }
+
+plain=$(mktemp)
+trap 'rm -f "$plain" "$cipher"' EXIT INT TERM
+python3 "$EXPORT" "$STAGE" "$host" "$now" >"$plain"
+[ -s "$plain" ] || { echo "boot-history-push: export empty" >&2; exit 0; }
+
+hash=$(sha256sum "$plain" | cut -d' ' -f1)
+if [ -f "$STATE_JSON" ]; then
+  prev=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d.get('hashes',{}).get(sys.argv[2],''))" "$STATE_JSON" "$key" 2>/dev/null || true)
+  if [ "$hash" = "$prev" ]; then
+    echo "boot-history-push: unchanged, skip $key"
+    exit 0
+  fi
+fi
+
+command -v age >/dev/null 2>&1 || { echo "boot-history-push: age not in PATH" >&2; exit 1; }
+cipher=$(mktemp)
+age -r "$(tr -d '\n' <"$RECIPIENT")" -o "$cipher" "$plain"
+
+if [ "$dry" = 1 ]; then
+  echo "[dry-run] would upload $key ($(wc -c <"$cipher") bytes ciphertext)"
+  exit 0
+fi
+
+[ -r "$TOKEN" ] || { echo "boot-history-push: no token file" >&2; exit 0; }
+
+tmpd=$(mktemp -d)
+trap 'rm -rf "$tmpd" "$plain" "$cipher"' EXIT INT TERM
+code=$(printf 'header = "Authorization: Bearer %s"\n' "$(tr -d '\n' <"$TOKEN")" \
+  | curl -sS -K - -o "$tmpd/resp" -w '%{http_code}' -X PUT \
+      -H 'Content-Type: application/octet-stream' --data-binary @"$cipher" \
+      "$BOOT_URL/browse/$key") || { echo "boot-history-push: upload failed" >&2; exit 1; }
+[ "$code" = "201" ] || { echo "boot-history-push: HTTP $code" >&2; cat "$tmpd/resp" >&2; exit 1; }
+
+mkdir -p "$STATE"
+python3 -c "
+import json, os
+path, key, h = '''$STATE_JSON''', '''$key''', '''$hash'''
+d = {}
+if os.path.isfile(path):
+    try:
+        with open(path) as f:
+            d = json.load(f)
+    except Exception:
+        d = {}
+d.setdefault('hashes', {})[key] = h
+with open(path, 'w') as f:
+    json.dump(d, f)
+"
+
+echo "boot-history-push: uploaded $key ($(wc -c <"$cipher") bytes)"
+date -u +%s >"$STATE/history-browse-last.ts" 2>/dev/null || true
