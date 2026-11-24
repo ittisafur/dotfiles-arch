@@ -78,7 +78,16 @@ def text_of(content, role):
     return "\n".join(parts)
 
 
-def digest(transcript):
+def clip(t, n):
+    """Cut to at most n chars on a whitespace boundary, so a token is never split in half."""
+    if len(t) <= n:
+        return t
+    cut = t[:n]
+    i = max(cut.rfind(" "), cut.rfind("\n"))
+    return (cut[:i] if i > n // 2 else cut).rstrip() + " [...]"
+
+
+def digest(transcript, literals):
     turns, prompts, first_ts, cwd = [], 0, None, None
     for line in Path(transcript).read_text(errors="ignore").splitlines():
         try:
@@ -90,18 +99,23 @@ def digest(transcript):
         cwd = cwd or d.get("cwd")
         first_ts = first_ts or d.get("timestamp")
         role = d["type"]
-        t = SYSTEM_TAGS.sub("", text_of(d.get("message", {}).get("content"), role)).strip()
+        # redact the FULL text first; truncating before redaction could split a secret past every pattern
+        t = redact(SYSTEM_TAGS.sub("", text_of(d.get("message", {}).get("content"), role)).strip(), literals)
         if not t:
             continue
         if role == "user":
             prompts += 1
-            turns.append("USER: " + t[:1500])
+            turns.append("USER: " + clip(t, 1500))
         else:
-            turns.append("ASSISTANT: " + t[:1200])
+            turns.append("ASSISTANT: " + clip(t, 1200))
     body = "\n\n".join(turns)
     if len(body) > MAX_CHARS:
         half = MAX_CHARS // 2
-        body = body[:half] + "\n\n[... middle of session omitted ...]\n\n" + body[-half:]
+        head = body[:half]
+        head = head[: head.rfind("\n\n")] if "\n\n" in head else head
+        tail = body[-half:]
+        tail = tail[tail.find("\n\n") + 2:] if "\n\n" in tail else tail
+        body = head + "\n\n[... middle of session omitted ...]\n\n" + tail
     return body, prompts, first_ts, cwd
 
 
@@ -109,7 +123,8 @@ def build(hook):
     tp = hook.get("transcript_path")
     if not tp or not Path(tp).is_file():
         return None
-    body, prompts, ts, cwd = digest(tp)
+    literals = token_literals()
+    body, prompts, ts, cwd = digest(tp, literals)
     if prompts < MIN_PROMPTS or len(body) < MIN_CHARS:
         return None
     cwd = hook.get("cwd") or cwd or str(HOME)
@@ -118,7 +133,7 @@ def build(hook):
         project = "home"
     sid = hook.get("session_id") or Path(tp).stem
     return {
-        "content": redact(body, token_literals()),
+        "content": redact(body, literals),   # second pass over the final text
         "timestamp": ts or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "context": f"Claude Code session in {project} (captured by hindsight-capture hook)",
         "metadata": {"session_id": sid, "cwd": cwd},
