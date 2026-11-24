@@ -1534,23 +1534,7 @@ adopt_once() { # one restore+merge attempt; run in a subshell (die only ends the
     (cd "$tmp$old" && tar -cf - --exclude=./.local/state .) | (cd "$HOME" && tar -xf - --skip-old-files) || die "merge failed"
   fi
   say "adopted $tag into $HOME (existing files kept)"
-  if [ -d "$tmp/_staging/claude-mem" ]; then
-    local src rel n=0 ts suf
-    while IFS= read -r -d '' src; do
-      rel=${src#"$tmp/_staging/claude-mem/"}
-      if [ -e "$CLAUDE_MEM_DIR/$rel" ] && [ "${BAK_ADOPT_REPLACE_CLAUDE_MEM:-}" = 1 ]; then
-        # a fresh machine's worker already created an empty DB: move it aside, never delete
-        ts=$(now)
-        for suf in "" -wal -shm; do
-          if [ -e "$CLAUDE_MEM_DIR/$rel$suf" ]; then mv "$CLAUDE_MEM_DIR/$rel$suf" "$CLAUDE_MEM_DIR/$rel$suf.pre-adopt.$ts"; fi
-        done
-      fi
-      if [ ! -e "$CLAUDE_MEM_DIR/$rel" ]; then
-        mkdir -p "$(dirname "$CLAUDE_MEM_DIR/$rel")"; cp -p "$src" "$CLAUDE_MEM_DIR/$rel"; n=$((n+1))
-      fi
-    done < <(find "$tmp/_staging/claude-mem" -type f -print0)
-    say "claude-mem: restored $n file(s) into $CLAUDE_MEM_DIR (existing kept). Restart the worker."
-  fi
+  # claude-mem is retired: older snapshots may still carry _staging/claude-mem; it is intentionally not restored.
   if [ -d "$tmp/_staging/hindsight" ]; then
     # Never loaded into a database automatically: the files are handed over with the exact commands (RESTORE.txt).
     rm -rf "$STATE_DIR/restored/hindsight"; mkdir -p "$STATE_DIR/restored"
