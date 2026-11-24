@@ -484,7 +484,7 @@ stage_claude_mem() {
     if [ -d "$CLAUDE_MEM_DIR/corpora" ]; then cp -a "$CLAUDE_MEM_DIR/corpora" "$new/claude-mem/corpora"; fi
     chmod -R u+rwX,go-rwx "$new"   # cp -a keeps source modes (umask does not apply); staging stays owner-only
   else
-    warn "no claude-mem dir at $CLAUDE_MEM_DIR (skipped)"
+    :  # claude-mem is retired (Hindsight is the agent memory); an existing dir is still staged until it is removed
   fi
   # Hindsight/mem0 copies live in $HS_STATE/out (persistent); hard-link them in (same filesystem, no data copy).
   if [ -d "$HS_STATE/out" ]; then
@@ -1661,7 +1661,7 @@ cmd_drill() {
     say "  integrity_check: $res"; [ "$res" = ok ] || fail=1
     if sqlite_tables_counts "$db" | diff -q - "$tmp$STAGING/meta/rowcounts.tsv" >/dev/null; then say "  row counts match staging record ($(wc -l <"$tmp$STAGING/meta/rowcounts.tsv") tables)"
     else say "  ROW COUNT MISMATCH vs staging record"; fail=1; fi
-  else say "  claude-mem.db missing from snapshot"; fail=1; fi
+  else say "  no claude-mem.db in snapshot (claude-mem retired; Hindsight is the memory)"; fi
   say "== hindsight / mem0"
   drill_hindsight "$tmp" || fail=1
   say "$([ "$fail" = 0 ] && echo 'drill: PASS' || echo 'drill: FAIL')"

@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""hindsight-capture — Claude Code SessionEnd hook: retain a redacted digest of the session in Hindsight.
+
+Replaces claude-mem as the capture path. Reads the hook JSON on stdin (session_id, transcript_path, cwd),
+builds a digest of the user prompts + assistant text (tool output is dropped), redacts secrets, and POSTs it
+to the Hindsight bank (async: Hindsight does the fact extraction). document_id is per session, so re-running
+replaces instead of duplicating.
+
+Never blocks or breaks a session: detaches immediately, exits 0 always. If Hindsight is unreachable the payload
+is spooled under ~/.local/state/hindsight-capture/spool and retried on the next run.
+
+  hindsight-capture                  (hook mode, JSON on stdin)
+  hindsight-capture --dry-run FILE   print the payload for a transcript, send nothing
+  hindsight-capture --flush          retry the spool only
+
+Env: HINDSIGHT_URL (http://127.0.0.1:8890)  HINDSIGHT_BANK (core-memories-ittisafur)  key: ~/.tokens/hindsight/api
+"""
+import json, os, re, sys, time, urllib.request
+from pathlib import Path
+
+HOME = Path.home()
+API = os.environ.get("HINDSIGHT_URL", "http://127.0.0.1:8890")
+BANK = os.environ.get("HINDSIGHT_BANK", "core-memories-ittisafur")
+SPOOL = HOME / ".local" / "state" / "hindsight-capture" / "spool"
+MAX_CHARS = 14000          # digest budget (head + tail kept when longer)
+MIN_PROMPTS, MIN_CHARS = 2, 600   # skip trivial sessions
+R = "[REDACTED]"
+
+PATTERNS = [
+    re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"),
+    re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}"),
+    re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_\-]{30,}"),
+    re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]*"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"),
+    re.compile(r"\b(?:m0sk|m0pk)_[A-Za-z0-9_\-]{16,}"),
+]
+BEARER = re.compile(r"(?i)\b(bearer|token)\s+[A-Za-z0-9._~+/=\-]{20,}")
+URL_CREDS = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^\s/:@]*:[^\s/@]+@")
+KV = re.compile(r"(?i)\b([\w\-]*(?:password|passwd|secret|api[_\-]?key|apikey|access[_\-]?key|private[_\-]?key|credential|auth[_\-]?token|token)[\w\-]*)(\s*[:=]\s*[\"']?)([^\s\"']{6,})")
+SYSTEM_TAGS = re.compile(r"<(system-reminder|task-notification|command-[a-z]+|local-command-[a-z]+|pasted_content[^>]*)>[\s\S]*?</\1>")
+
+
+def token_literals():
+    out = set()
+    d = HOME / ".tokens"
+    try:
+        for p in d.rglob("*"):
+            if p.is_file() and p.stat().st_size < 8192:
+                for line in p.read_text(errors="ignore").splitlines():
+                    v = line.strip().split("=", 1)[-1].strip().strip("\"'")
+                    if len(v) >= 12 and " " not in v:
+                        out.add(v)
+    except OSError:
+        pass
+    return sorted(out, key=len, reverse=True)
+
+
+def redact(s, literals):
+    for lit in literals:
+        if lit in s:
+            s = s.replace(lit, R)
+    for rx in PATTERNS:
+        s = rx.sub(R, s)
+    s = BEARER.sub(lambda m: m.group(1) + " " + R, s)
+    s = URL_CREDS.sub(lambda m: m.group(1) + R + "@", s)
+    return KV.sub(lambda m: m.group(1) + m.group(2) + R, s)
+
+
+def text_of(content, role):
+    if isinstance(content, str):
+        return content
+    parts = []
+    for b in content or []:
+        if isinstance(b, dict) and b.get("type") == "text":
+            parts.append(b.get("text", ""))
+    return "\n".join(parts)
+
+
+def digest(transcript):
+    turns, prompts, first_ts, cwd = [], 0, None, None
+    for line in Path(transcript).read_text(errors="ignore").splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if d.get("isSidechain") or d.get("type") not in ("user", "assistant"):
+            continue
+        cwd = cwd or d.get("cwd")
+        first_ts = first_ts or d.get("timestamp")
+        role = d["type"]
+        t = SYSTEM_TAGS.sub("", text_of(d.get("message", {}).get("content"), role)).strip()
+        if not t:
+            continue
+        if role == "user":
+            prompts += 1
+            turns.append("USER: " + t[:1500])
+        else:
+            turns.append("ASSISTANT: " + t[:1200])
+    body = "\n\n".join(turns)
+    if len(body) > MAX_CHARS:
+        half = MAX_CHARS // 2
+        body = body[:half] + "\n\n[... middle of session omitted ...]\n\n" + body[-half:]
+    return body, prompts, first_ts, cwd
+
+
+def build(hook):
+    tp = hook.get("transcript_path")
+    if not tp or not Path(tp).is_file():
+        return None
+    body, prompts, ts, cwd = digest(tp)
+    if prompts < MIN_PROMPTS or len(body) < MIN_CHARS:
+        return None
+    cwd = hook.get("cwd") or cwd or str(HOME)
+    project = Path(cwd).name or "home"
+    if Path(cwd) == HOME:
+        project = "home"
+    sid = hook.get("session_id") or Path(tp).stem
+    return {
+        "content": redact(body, token_literals()),
+        "timestamp": ts or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "context": f"Claude Code session in {project} (captured by hindsight-capture hook)",
+        "metadata": {"session_id": sid, "cwd": cwd},
+        "document_id": f"claude-code-session-{sid}",
+        "tags": ["source:hindsight-capture", f"project:{project}", "type:session-summary", "agent:claude-code"],
+    }
+
+
+def post(item):
+    key = (HOME / ".tokens" / "hindsight" / "api").read_text().strip()
+    req = urllib.request.Request(
+        f"{API}/v1/default/banks/{BANK}/memories", method="POST",
+        data=json.dumps({"items": [item], "async": True}).encode(),
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=20).read()
+
+
+def spool_write(item):
+    SPOOL.mkdir(parents=True, exist_ok=True)
+    os.chmod(SPOOL, 0o700)
+    p = SPOOL / (item["document_id"] + ".json")
+    p.write_text(json.dumps(item))
+    os.chmod(p, 0o600)
+
+
+def flush():
+    if not SPOOL.is_dir():
+        return
+    for p in sorted(SPOOL.glob("*.json")):
+        try:
+            post(json.loads(p.read_text()))
+            p.unlink()
+        except Exception:
+            return  # still down: keep the rest for next time
+
+
+def main():
+    if len(sys.argv) > 2 and sys.argv[1] == "--dry-run":
+        item = build({"transcript_path": sys.argv[2]})
+        print(json.dumps(item, indent=1) if item else "skipped (too short or unreadable)")
+        return
+    if "--flush" in sys.argv:
+        flush()
+        return
+    try:
+        hook = json.load(sys.stdin)
+    except Exception:
+        return
+    if os.fork():           # parent returns at once; the child does the network work
+        return
+    os.setsid()
+    try:
+        item = build(hook)
+        if item:
+            try:
+                post(item)
+            except Exception:
+                spool_write(item)
+        flush()
+    except Exception:
+        pass
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    finally:
+        sys.exit(0)

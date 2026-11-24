@@ -2,7 +2,7 @@
 # restic backups (bak), local-first: install tools, link units, init repos, enable timers.
 #   BACKUP_ADOPT=1      fresh machine: restore `learnings` now (small, synchronous) and `works` in the
 #                       BACKGROUND (detached, logged; progress in `bak status`) so main.sh never waits on a
-#                       multi-GB download. Existing files are never overwritten; an empty claude-mem DB is moved aside.
+#                       multi-GB download. Existing files are never overwritten; 
 #   BACKUP_NO_SYSTEMD=1 skip enabling timers (containers, WSL without a user manager)
 #   BACKUP_PUSH_IN_VM=1 enable bak-push.timer even inside a VM (by default a VM never pushes to the remote)
 # Needs ~/.tokens/.restic_password. The remote (R2) is optional: without ~/.tokens/.restic_repository
@@ -41,13 +41,13 @@ install_backup() {
 
   if [ "${BACKUP_ADOPT:-}" = 1 ]; then
     log "adopting latest snapshots (existing files are kept)"
-    BAK_ADOPT_REPLACE_CLAUDE_MEM=1 "$HOME/.local/bin/bak" adopt learnings || warn "adopt learnings failed (re-run: bak adopt learnings)"
+    "$HOME/.local/bin/bak" adopt learnings || warn "adopt learnings failed (re-run: bak adopt learnings)"
     "$HOME/.local/bin/bak" adopt works --background || warn "could not start the works restore"
     # browser profiles + keyring (moved in whole; an existing fresh profile/keyring is moved aside as *.pre-adopt.<ts>) and media
     BAK_ADOPT_REPLACE_BROWSERS=1 "$HOME/.local/bin/bak" adopt browsers --background || warn "could not start the browsers restore"
     "$HOME/.local/bin/bak" adopt media --background || warn "could not start the media restore"
     warn "browsers restore in the background: keep browsers closed until 'bak status' shows it done, then log out/in once (keyring)"
-    warn "works is restoring in the background: bak status ; restart the claude-mem worker so it opens the restored DB"
+    warn "works is restoring in the background: bak status "
   fi
 
   if [ -n "${BACKUP_NO_SYSTEMD:-}" ]; then

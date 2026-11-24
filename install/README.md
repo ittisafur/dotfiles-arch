@@ -53,7 +53,7 @@ ok/skip/failed summary, exits non-zero if anything failed, and logs to `~/.local
 
 ## Backups (`bak`, restic)
 
-`bak run learnings|works` snapshots `.notes` dirs, claude-mem, Claude memory/plans (hourly) and `~/Works` + `~/Projects` + `~/Documents`
+`bak run learnings|works` snapshots `.notes` dirs, Hindsight/mem0 dumps, Claude memory/plans (hourly) and `~/Works` + `~/Projects` + `~/Documents`
 without dependency dirs (daily). Local-first, then `bak push` copies to R2 in the background; see `bak --help`, modules `repos`/`backup`.
 Two more sets: `browsers` (Chrome/Chromium/Brave/Vivaldi/Edge/Firefox profiles + `~/.local/share/keyrings`, caches excluded via `restic/.config/backup/excludes-browsers.txt`, about 1.6 GiB) is only copied while no browser is running (`bak run browsers` says "skipped" otherwise); `tabs` (hourly, works while browsers are open) saves every profile's open tabs/windows (`Sessions`, Firefox `sessionstore-backups`) and is laid back over the profiles on restore; `media` (`~/Pictures`, `~/Videos`: screenshots and screen recordings) is daily and pushed last. A fresh machine restores both in the background (`bak adopt browsers|media`); an existing profile/keyring is moved aside as `*.pre-adopt.<ts>`, never deleted. Logins and passwords decrypt only if the new machine's login password matches the old one (or after unlocking the restored keyring once); log out and back in after the restore.
 Inside a VM the push timer is not enabled (so a test VM never writes to your real bucket); set `BACKUP_PUSH_IN_VM=1` to override, or `BACKUP_NO_SYSTEMD=1` to skip all timers.
@@ -120,7 +120,7 @@ Module `virt` sets up libvirt/qemu on the host.
 | `gcloud` | Named configs + aliases (`gcloud-personal` / `hrh` / `rnd` / `hrh-support`) |
 | `bash` | Personal bash layer in `~/.bashrc` |
 | `bengali` | OpenBangla + fcitx5; `im-toggle` / `SUPER+SHIFT+I` |
-| `claude-mem` | Claude-Mem for Cursor + Claude Code (local provider) |
+| `hindsight` | Hindsight agent memory: `hindsight-capture` SessionEnd hook + MCP (stack from the mem repo, data via `bak`) |
 | `hermes` | Hermes Desktop + CLI (GUI); Omarchy CLI default stays **cursor-agent** unless `HERMES_DEFAULT=1` |
 | `claude-plugins` | Official Claude plugins (commit-commands / feature-dev / …) |
 | `claude-skills` | Anthropic skill packs (document / example / claude-api) |
@@ -186,7 +186,7 @@ Postgres has no “LTS” brand — each major is supported ~5 years; **18.6** i
 Agent modules:
 
 - [`84-cursor-agent.sh`](84-cursor-agent.sh) — Linux Ctrl+V image-paste patch for cursor-agent TUI
-- [`85-claude-mem.sh`](85-claude-mem.sh) — memory worker
+- [`85-hindsight.sh`](85-hindsight.sh) — Hindsight capture hook + MCP
 - [`86-hermes.sh`](86-hermes.sh) — Hermes full setup
 - [`87-claude-plugins.sh`](87-claude-plugins.sh) — Claude Code plugins
 - [`88-claude-skills.sh`](88-claude-skills.sh) — Anthropic skill packs

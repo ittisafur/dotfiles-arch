@@ -131,9 +131,6 @@ if command -v im-toggle >/dev/null 2>&1; then
 fi
 
 # Agents / DBs / k8s
-if command -v xdg-open >/dev/null 2>&1; then
-  alias claude-mem-ui='xdg-open http://127.0.0.1:37700'
-fi
 if command -v hermes-desktop >/dev/null 2>&1; then
   alias hermes-ui='hermes-desktop'
 fi

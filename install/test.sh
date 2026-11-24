@@ -212,10 +212,18 @@ else
   bad "fcitx5 profile missing openbangla"
 fi
 
-if command -v claude-mem >/dev/null 2>&1 || [ -x "$HOME/.local/bin/claude-mem" ]; then
-  ok "claude-mem launcher"
+if command -v hindsight-capture >/dev/null 2>&1; then
+  ok "hindsight-capture on PATH"
 else
-  bad "claude-mem missing"
+  bad "hindsight-capture missing (stow bin)"
+fi
+if grep -q 'hindsight-capture' "$HOME/.claude/settings.json" 2>/dev/null; then
+  ok "claude SessionEnd hook -> hindsight-capture"
+else
+  warn "claude SessionEnd hook for hindsight-capture not wired (run module: hindsight)"
+fi
+if grep -q 'claude-mem' "$HOME/.claude/settings.json" 2>/dev/null; then
+  bad "claude-mem still referenced in ~/.claude/settings.json (retired; use hindsight)"
 fi
 
 if command -v psql >/dev/null 2>&1; then
@@ -320,7 +328,7 @@ fi
 # Claude plugins (at least a couple from the official set)
 _plugin_count=0
 if command -v claude >/dev/null 2>&1; then
-  _plugin_count=$(claude plugin list 2>/dev/null | grep -cE 'commit-commands|feature-dev|code-review|claude-mem' || true)
+  _plugin_count=$(claude plugin list 2>/dev/null | grep -cE 'commit-commands|feature-dev|code-review' || true)
 fi
 if [ "${_plugin_count:-0}" -ge 1 ]; then
   ok "claude plugins installed ($_plugin_count matched)"
@@ -658,6 +666,12 @@ for _f in bin/.local/bin/secrets-export bin/.local/bin/secrets-import bin/.local
     bad "missing: $_f"
   fi
 done
+if python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$DOTFILES_ROOT/bin/.local/bin/hindsight-capture" 2>/dev/null \
+  && sh -n "$DOTFILES_ROOT/install/85-hindsight.sh" 2>/dev/null; then
+  ok "hindsight-capture + 85-hindsight.sh (syntax)"
+else
+  bad "syntax error: hindsight-capture or install/85-hindsight.sh"
+fi
 if [ -f "$DOTFILES_ROOT/restic/.config/backup/excludes.txt" ] && \
   grep -Fq 'node_modules' "$DOTFILES_ROOT/restic/.config/backup/excludes.txt"; then
   ok "backup excludes include node_modules"

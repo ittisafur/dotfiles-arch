@@ -1,6 +1,6 @@
 # shellcheck shell=sh
 # Dedicated module: important Claude Code plugins (user scope).
-# Skills packs live in 88-claude-skills.sh; memory in 85-claude-mem.sh.
+# Skills packs live in 88-claude-skills.sh; memory in 85-hindsight.sh.
 
 # Official Anthropic marketplace plugins we always want on a fresh machine.
 CLAUDE_OFFICIAL_PLUGINS="

@@ -219,7 +219,6 @@ export PATH=/home/undefined/.opencode/bin:$PATH
 eval "$(mise activate zsh)"
 
 
-alias claude-mem='bun "/home/undefined/.claude/plugins/cache/thedotmack/claude-mem/10.5.2/scripts/worker-service.cjs"'
 
 export AWS_PROFILE=ittisafur-aws
 export AWS_REGION=us-east-1

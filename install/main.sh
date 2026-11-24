@@ -5,9 +5,9 @@
 #   SKIP="apps bengali" ./install/main.sh
 #   HERMES_DEFAULT=1 FORCE=1 ./install/main.sh   # set Omarchy default agent to hermes (else cursor-agent)
 #
-# Dedicated agent modules (same pattern as claude-mem):
+# Dedicated agent modules (same pattern as hindsight):
 #   84-cursor-agent.sh     Linux clipboard image-paste patch for cursor-agent TUI
-#   85-claude-mem.sh       persistent memory
+#   85-hindsight.sh        Hindsight agent memory (capture hook + MCP)
 #   86-hermes.sh           Hermes Agent full setup + config
 #   87-claude-plugins.sh   Claude Code workflow / LSP plugins
 #   88-claude-skills.sh    Anthropic document + example skill packs
@@ -52,7 +52,7 @@ export DOTFILES_ROOT INSTALL_DIR
 . "$INSTALL_DIR/70-bash.sh"
 . "$INSTALL_DIR/80-bengali.sh"
 . "$INSTALL_DIR/84-cursor-agent.sh"
-. "$INSTALL_DIR/85-claude-mem.sh"
+. "$INSTALL_DIR/85-hindsight.sh"
 . "$INSTALL_DIR/86-hermes.sh"
 . "$INSTALL_DIR/87-claude-plugins.sh"
 . "$INSTALL_DIR/88-claude-skills.sh"
@@ -72,7 +72,7 @@ PATH="$HOME/.local/bin:/opt/google-cloud-cli/bin:$PATH"
 export PATH
 
 # Ordered module list. Critical modules abort the run when they fail.
-MODULES="deps dirs dotfiles hypr bar tokens apps trackers tailscale remote-wsl passwords devtools jupyter nvim gcloud bash bengali cursor-agent claude-mem hermes claude-plugins claude-skills agent-skills postgres mysql repos backup virt boot-agent"
+MODULES="deps dirs dotfiles hypr bar tokens apps trackers tailscale remote-wsl passwords devtools jupyter nvim gcloud bash bengali cursor-agent hermes claude-plugins claude-skills agent-skills postgres mysql repos backup hindsight virt boot-agent"
 CRITICAL="deps dirs dotfiles"
 
 trap sudo_session_end EXIT

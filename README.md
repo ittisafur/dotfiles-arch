@@ -52,7 +52,7 @@ Dedicated installer modules (pull repo → `FORCE=1 ./install/main.sh`):
 
 | Script | What |
 |--------|------|
-| `install/85-claude-mem.sh` | Claude-Mem (Cursor + Claude Code), http://127.0.0.1:37700 |
+| `install/85-hindsight.sh` | Hindsight agent memory (capture hook + MCP), http://127.0.0.1:8890 |
 | `install/86-hermes.sh` | Hermes Desktop + CLI (GUI); CLI default agent = `cursor-agent` |
 | `install/87-claude-plugins.sh` | Official plugins: commit-commands, feature-dev, code-review, LSPs, … |
 | `install/90-postgres.sh` | Docker Postgres 18 + `psql`/`pgcli` |

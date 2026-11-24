@@ -1,6 +1,6 @@
 # shellcheck shell=sh
 # Dedicated module: cross-link Omarchy + Cursor agent skills into every agent home.
-# Complements 85-claude-mem / 86-hermes / 88-claude-skills.
+# Complements 85-hindsight / 86-hermes / 88-claude-skills.
 
 # Agent skill directories we keep in sync (create + symlink into).
 AGENT_SKILL_DIRS="

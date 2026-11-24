@@ -1,6 +1,6 @@
 # shellcheck shell=sh
 # Dedicated module: Anthropic Agent Skills (document + example + API packs).
-# Same pattern as 85-claude-mem.sh — one important capability per install file.
+# Same pattern as 85-hindsight.sh — one important capability per install file.
 
 # Marketplace plugins from anthropics/skills (registered as anthropic-agent-skills).
 CLAUDE_SKILL_PLUGINS="
