@@ -128,6 +128,7 @@ for c in beekeeper-studio warp-cli mailspring aws postman slack; do
   fi
 done
 
+[ -d /opt/google-cloud-cli/bin ] && PATH="/opt/google-cloud-cli/bin:$PATH"
 if command -v gcloud >/dev/null 2>&1; then
   ok "cmd gcloud"
 else

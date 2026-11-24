@@ -68,7 +68,7 @@ log "DOTFILES_ROOT=$DOTFILES_ROOT"
 log "SKIP=${SKIP:-<none>}"
 
 # Make freshly installed user tools visible to every later module.
-PATH="$HOME/.local/bin:$PATH"
+PATH="$HOME/.local/bin:/opt/google-cloud-cli/bin:$PATH"
 export PATH
 
 # Ordered module list. Critical modules abort the run when they fail.
