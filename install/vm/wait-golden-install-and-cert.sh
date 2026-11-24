@@ -24,6 +24,11 @@ backup_stack_ready() {
   guest_ready 'command -v restic >/dev/null 2>&1 && command -v bak >/dev/null 2>&1 && bak status >/dev/null 2>&1'
 }
 
+# Background restores (browsers/works/media) must be finished before certifying, or tabs look missing.
+adopts_finished() {
+  guest_ready 'st=$HOME/.local/state/bak; ls "$st"/adopt-*.status >/dev/null 2>&1 && ! grep -l "state=running" "$st"/adopt-*.status >/dev/null 2>&1 && ! pgrep -f "bak adopt" >/dev/null'
+}
+
 IP=''
 for _ in $(seq 1 120); do
   IP=$($C domifaddr "$VM" 2>/dev/null | awk '/ipv4/{sub("/.*","",$4);print $4;exit}' || true)
@@ -34,7 +39,7 @@ done
 log "ssh ready $IP"
 
 for _ in $(seq 1 240); do
-  if backup_stack_ready 2>/dev/null; then
+  if backup_stack_ready 2>/dev/null && adopts_finished 2>/dev/null; then
     log "restic + bak status ok on guest; running cert"
     ONELINER_DONE=1 NO_REVERT=1 "$HERE/run-golden-migration-e2e.sh" "$OUT"
     exit $?
