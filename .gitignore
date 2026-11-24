@@ -18,3 +18,4 @@ tmux-*-*.log
 
 # Runtime/state dirs must never live in the repo (bak staging holds copies of private notes)
 **/.local/state/
+__pycache__/

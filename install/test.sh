@@ -277,6 +277,11 @@ elif command -v cursor-agent-clipboard-patch >/dev/null 2>&1; then
 else
   bad "cmd missing or not executable: cursor-agent-clipboard-patch"
 fi
+if [ -x "$HOME/.local/bin/agent-wayland" ]; then
+  ok "cmd agent-wayland (executable)"
+else
+  bad "cmd missing or not executable: agent-wayland"
+fi
 if command -v cursor-agent >/dev/null 2>&1 || [ -x "$HOME/.local/bin/cursor-agent" ] || [ -x "$HOME/.local/bin/agent" ]; then
   if _patch_out=$(cursor-agent-clipboard-patch 2>&1); then
     ok "cursor-agent clipboard patch: $_patch_out"
@@ -703,12 +708,42 @@ if [ -f "$DOTFILES_ROOT/install/vm/check-browser-restore.sh" ]; then
 else
   bad "missing: install/vm/check-browser-restore.sh"
 fi
+if [ -f "$DOTFILES_ROOT/install/vm/run-golden-migration-e2e.sh" ]; then
+  if bash -n "$DOTFILES_ROOT/install/vm/run-golden-migration-e2e.sh" 2>/dev/null; then
+    ok "script install/vm/run-golden-migration-e2e.sh (syntax)"
+  else
+    bad "syntax error: install/vm/run-golden-migration-e2e.sh"
+  fi
+else
+  bad "missing: install/vm/run-golden-migration-e2e.sh"
+fi
+if [ -x "$DOTFILES_ROOT/restic/.config/backup/history-browse-export.py" ] || \
+  [ -f "$DOTFILES_ROOT/restic/.config/backup/history-browse-export.py" ]; then
+  python3 -m py_compile "$DOTFILES_ROOT/restic/.config/backup/history-browse-export.py" 2>/dev/null && \
+    ok "history-browse-export.py compiles" || bad "history-browse-export.py syntax error"
+else
+  bad "missing history-browse-export.py"
+fi
+if [ -f "$DOTFILES_ROOT/bin/.local/bin/boot-history-push" ]; then
+  sh -n "$DOTFILES_ROOT/bin/.local/bin/boot-history-push" 2>/dev/null && ok "boot-history-push (syntax)" || \
+    bad "syntax error: boot-history-push"
+fi
+if grep -Fq 'history_browse_run' "$DOTFILES_ROOT/bin/.local/bin/bak"; then
+  ok "bak wires history-browse-push after browse-push"
+else
+  bad "bak missing history_browse_run hook"
+fi
 
 # sync feature wiring (bar icon, sync-before-shutdown, menu override) reached by the one-liner via stow
 if [ -f "$HOME/.local/bin/sync-shutdown" ] || [ -L "$HOME/.local/bin/sync-shutdown" ]; then
   ok "cmd sync-shutdown linked"
 else
   bad "sync-shutdown not linked into ~/.local/bin (stow -R bin)"
+fi
+if [ -L "$HOME/.config/omarchy/extensions/omarchy-menu.jsonc" ]; then
+  ok "omarchy-menu.jsonc is stow symlink"
+else
+  bad "omarchy-menu.jsonc should be symlink to dotfiles (stow omarchy)"
 fi
 if [ -e "$HOME/.config/omarchy/extensions/omarchy-menu.jsonc" ] && \
   grep -Fq 'sync-shutdown' "$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"; then

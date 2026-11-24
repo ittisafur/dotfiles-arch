@@ -25,6 +25,12 @@ _stow_package() {
             backup_path "$_target/$_conflict"
           fi
           ;;
+        *cannot\ stow*|*over\ existing\ target*)
+          _conflict=$(printf '%s\n' "$line" | sed -n 's/.*over existing target //p' | sed 's/ since.*//')
+          if [ -n "$_conflict" ] && [ -e "$_target/$_conflict" ]; then
+            backup_path "$_target/$_conflict"
+          fi
+          ;;
       esac
     done <"$_stow_err"
     stow -d "$DOTFILES_ROOT" -t "$_target" -R "$_pkg" || { rm -f "$_stow_err"; die "stow failed for $_pkg"; }
@@ -64,6 +70,11 @@ install_dotfiles() {
           backup_path "$HOME/.config/omarchy/shell.json"
         fi
         ensure_dir "$HOME/.config/omarchy/bar/scripts"
+        ensure_dir "$HOME/.config/omarchy/extensions"
+        if [ -e "$HOME/.config/omarchy/extensions/omarchy-menu.jsonc" ] \
+          && [ ! -L "$HOME/.config/omarchy/extensions/omarchy-menu.jsonc" ]; then
+          backup_path "$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
+        fi
         ensure_dir "$HOME/.config/omarchy/defaults"
         if [ -e "$HOME/.config/omarchy/defaults/agent" ] && [ ! -L "$HOME/.config/omarchy/defaults/agent" ]; then
           backup_path "$HOME/.config/omarchy/defaults/agent"

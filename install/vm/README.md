@@ -54,6 +54,11 @@ virsh -c qemu:///system snapshot-create-as omarchy-golden fresh --live      # sn
 GOLDEN=omarchy-golden VM_USER=tester install/vm/test-golden.sh              # revert -> ssh -> main.sh + test.sh
 # After a one-liner with BACKUP_ADOPT (browsers/tabs/keyring), on the guest:
 sh install/vm/check-browser-restore.sh /tmp/browser-restore-out   # RESULT=pass|fail; keyring password caveat is WARN-only
+# Full migration cert (OTP one-liner + remote check):
+/home/undefined/dotfiles/install/vm/launch-golden-migration-test.sh
+#   reverts `fresh`, prints credential paths, opens virt-manager console + web login
+install/vm/run-golden-migration-e2e.sh /tmp/golden-migration-e2e
+#   then ONELINER_DONE=1 NO_REVERT=1 … after you finish the one-liner inside the guest
 ```
 
 `create-golden.sh` / `setup-host.sh` default to `$HOME/Downloads/omarchy.iso`. The verified ISO (`omarchy-4.5.0-x86.iso`, GPG-checked against `omarchy-keyring`) lives only in the libvirt pool `default`; to re-create the VM use `OMARCHY_ISO=/var/lib/libvirt/images/omarchy-4.5.0-x86.iso` or download a fresh one and verify it with the `.sig`.
