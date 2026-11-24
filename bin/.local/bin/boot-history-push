@@ -34,7 +34,8 @@ key="history/$host/$day.json.age"
 [ -r "$RECIPIENT" ] || { echo "boot-history-push: no recipient (boot-agent keygen)" >&2; exit 0; }
 
 plain=$(mktemp)
-trap 'rm -f "$plain" "$cipher"' EXIT INT TERM
+cipher=; tmpd=
+trap 'rm -rf "${tmpd:-}" "${plain:-}" "${cipher:-}"' EXIT INT TERM
 python3 "$EXPORT" "$STAGE" "$host" "$now" >"$plain"
 [ -s "$plain" ] || { echo "boot-history-push: export empty" >&2; exit 0; }
 
@@ -59,7 +60,7 @@ fi
 [ -r "$TOKEN" ] || { echo "boot-history-push: no token file" >&2; exit 0; }
 
 tmpd=$(mktemp -d)
-trap 'rm -rf "$tmpd" "$plain" "$cipher"' EXIT INT TERM
+trap 'rm -rf "${tmpd:-}" "${plain:-}" "${cipher:-}"' EXIT INT TERM
 code=$(printf 'header = "Authorization: Bearer %s"\n' "$(tr -d '\n' <"$TOKEN")" \
   | curl -sS -K - -o "$tmpd/resp" -w '%{http_code}' -X PUT \
       -H 'Content-Type: application/octet-stream' --data-binary @"$cipher" \
