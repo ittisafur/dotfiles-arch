@@ -356,9 +356,14 @@ return {
               return
             end
             if #vim.lsp.get_clients({ bufnr = ev.buf, name = "pyright" }) == 0 then
-              pcall(vim.api.nvim_buf_call, ev.buf, function()
-                vim.cmd("LspStart pyright")
+              -- nvim-lspconfig is lazy-loaded on BufReadPre, which never fires for a notebook
+              -- read via jupytext's BufReadCmd, so no server is enabled. Load it, then re-fire
+              -- FileType so vim.lsp.enable's autostart attaches pyright/ruff to this buffer.
+              -- (:LspStart no longer exists in Neovim 0.12.)
+              pcall(function()
+                require("lazy").load({ plugins = { "nvim-lspconfig" } })
               end)
+              vim.api.nvim_exec_autocmds("FileType", { buffer = ev.buf, modeline = false })
             end
           end, 300)
         end,

@@ -55,7 +55,7 @@ return {
         typescript = { "eslint_d" },
         typescriptreact = { "eslint_d" },
         vue = { "eslint_d" },
-        python = { "flake8" },
+        python = { "ruff" },
       },
     },
   },

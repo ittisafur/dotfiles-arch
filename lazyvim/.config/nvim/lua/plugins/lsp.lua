@@ -39,7 +39,7 @@ return {
 
         -- Linters
         "eslint_d",
-        "flake8",
+        "ruff",
         "shellcheck",
 
         -- Other tools installed via Mason (2026-11-16)
@@ -219,17 +219,30 @@ return {
         -- Python — prefer project .venv (uv/poetry/pip) when present
         -- ----------------------------------------------------------------
         pyright = {
-          before_init = function(_, config)
-            local root = config.root_dir or vim.fn.getcwd()
-            local venv = root .. "/.venv"
-            if vim.fn.isdirectory(venv) == 1 then
-              config.settings = vim.tbl_deep_extend("force", config.settings or {}, {
-                python = {
-                  pythonPath = venv .. "/bin/python",
-                  venvPath = root,
-                  venv = ".venv",
-                },
+          settings = {
+            python = {
+              analysis = {
+                autoImportCompletions = true,
+                autoSearchPaths = true,
+                useLibraryCodeForTypes = true,
+                diagnosticMode = "workspace",
+                typeCheckingMode = "basic",
+              },
+            },
+          },
+          -- Neovim 0.12 copies `settings` into the client before before_init runs, so changing
+          -- config.settings there never reaches pyright. Patch the live client instead and tell
+          -- the server. Pyright's LSP settings only know python.pythonPath / python.venvPath
+          -- (`venv` is a pyrightconfig/pyproject-only key), so point pythonPath at the project's
+          -- venv. Projects with [tool.pyright] venv in pyproject.toml work either way.
+          on_init = function(client)
+            local root = vim.fs.normalize(client.root_dir or client.config.root_dir or vim.fn.getcwd())
+            local venv_python = root .. "/.venv/bin/python"
+            if vim.uv.fs_stat(venv_python) then
+              client.settings = vim.tbl_deep_extend("force", client.settings or {}, {
+                python = { pythonPath = venv_python },
               })
+              client:notify("workspace/didChangeConfiguration", { settings = client.settings })
             end
           end,
         },
