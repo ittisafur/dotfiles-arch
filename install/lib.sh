@@ -48,11 +48,18 @@ ensure_dir() {
   mkdir -p "$1"
 }
 
+# SKIP="a b": never run these modules. ONLY="a b": run nothing else (SKIP still wins).
 should_skip() {
   _name=$1
   for _s in ${SKIP:-}; do
     [ "$_s" = "$_name" ] && return 0
   done
+  if [ -n "${ONLY:-}" ]; then
+    for _s in $ONLY; do
+      [ "$_s" = "$_name" ] && return 1
+    done
+    return 0
+  fi
   return 1
 }
 

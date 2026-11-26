@@ -37,6 +37,76 @@ check_file() {
 
 printf 'DOTFILES_ROOT=%s\n' "$DOTFILES_ROOT"
 
+# --- tier selection --------------------------------------------------------------------------
+# TEST_TIER=1: only the "work-ready" (tier 1) checks. TEST_TIER=all: everything.
+# Default: all, unless install tier 2 is still running in the background (then tier 1 only; the
+# tier-2 run executes the full suite itself when it ends and reports in its notification).
+TEST_TIER=${TEST_TIER:-}
+if [ -z "$TEST_TIER" ]; then
+  TEST_TIER=all
+  _t2s="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/tier2.status"
+  if [ -r "$_t2s" ]; then
+    _t2state=$(sed -n 's/^state=//p' "$_t2s")
+    _t2unit=$(sed -n 's/^unit=//p' "$_t2s")
+    case "$_t2state" in
+      starting|running)
+        if [ -n "$_t2unit" ] && systemctl --user is-active --quiet "$_t2unit" 2>/dev/null; then
+          TEST_TIER=1
+          warn "install tier 2 still running ($_t2unit): tier-1 checks only (full: TEST_TIER=all $0)"
+        fi ;;
+    esac
+  fi
+fi
+printf 'TEST_TIER=%s\n' "$TEST_TIER"
+
+# --- tier 1: work-ready ----------------------------------------------------------------------
+_docker_ps() { docker ps --format '{{.Names}}' 2>/dev/null || sudo -n docker ps --format '{{.Names}}' 2>/dev/null; }
+check_cmd stow
+check_cmd git
+check_link "$HOME/.config/bash/rc"
+check_link "$HOME/.local/bin/token-set"
+check_link "$HOME/.config/git/dotfiles.gitconfig"
+# Effective identity (all scopes, outside any repo) must be the one from dotfiles.gitconfig.
+_git_want=$(git config --file "$DOTFILES_ROOT/git/.config/git/dotfiles.gitconfig" --get user.email 2>/dev/null || true)
+_git_have=$(cd / && git config --get user.email 2>/dev/null || true)
+if [ -n "$_git_want" ] && [ "$_git_have" = "$_git_want" ] && [ -n "$(cd / && git config --get user.name 2>/dev/null)" ]; then
+  ok "git identity: $(cd / && git config --get user.name) <$_git_have>"
+else
+  bad "git user.email is '${_git_have:-<unset>}', expected '${_git_want:-?}' (module git)"
+fi
+_git_home=$(git config --file "$HOME/.gitconfig" --get user.email 2>/dev/null || true)
+if [ -n "$_git_home" ] && [ "$_git_home" != "$_git_want" ]; then
+  warn "~/.gitconfig overrides user.email ($_git_home) over ~/.config/git (dotfiles: $_git_want)"
+fi
+_tab=$(printf '\t')
+while IFS="$_tab" read -r _rp _ru _rc _rr; do
+  case "$_rp" in ''|'#'*) continue ;; esac
+  case "${_rc:-own}" in work|own) ;; *) continue ;; esac
+  if [ -d "$HOME/$_rp/.git" ]; then ok "repo $_rp"; else bad "repo not cloned: $_rp (module repos)"; fi
+done <"$DOTFILES_ROOT/install/repos.tsv"
+for _t in node pnpm python uv go; do
+  if command -v "$_t" >/dev/null 2>&1 || mise which "$_t" >/dev/null 2>&1; then ok "tool $_t"; else bad "tool missing: $_t (module mise-core)"; fi
+done
+if systemctl is-active docker >/dev/null 2>&1; then ok "docker active"; else bad "docker not active (module docker)"; fi
+_running=$(_docker_ps || true)
+for _c in postgres18 mysql97; do
+  if printf '%s\n' "$_running" | grep -qx "$_c"; then ok "container $_c running"; else bad "container $_c not running (module ${_c%%[0-9]*})"; fi
+done
+for _f in "$DOTFILES_ROOT"/install/*.sh; do
+  if sh -n "$_f" 2>/dev/null; then :; else bad "syntax error: install/${_f##*/}"; fi
+done
+ok "install/*.sh syntax checked"
+if _lst=$(sh "$DOTFILES_ROOT/install/main.sh" --list 2>&1) && printf '%s\n' "$_lst" | grep -q '^tier 1 .*restore-work.*[ (]repos'; then
+  ok "main.sh --list (tier 1: restore-work before repos)"
+else
+  bad "main.sh --list failed"
+fi
+if [ "$TEST_TIER" = 1 ]; then
+  if [ "$fail" -ne 0 ]; then printf '\n%s\n' "tier-1 tests FAILED"; exit 1; fi
+  printf '\n%s\n' "tier-1 tests passed"
+  exit 0
+fi
+
 check_cmd stow
 check_cmd bash
 check_cmd git
@@ -658,7 +728,7 @@ fi
 
 # --- one-click / backup / VM rig (presence + syntax; behaviour is covered by install/vm) ---
 for _f in bin/.local/bin/secrets-export bin/.local/bin/secrets-import bin/.local/bin/bak bin/.local/bin/boot-publish bin/.local/bin/boot-otp-setup bin/.local/bin/sync-shutdown \
-  install/bootstrap.sh install/66-jupyter.sh install/ipython-nvim-markdown.py install/68-nvim.sh install/92-repos.sh install/93-backup.sh install/94-virt.sh install/95-boot-agent.sh \
+  install/bootstrap.sh install/main.sh install/25-git.sh install/55-workdev.sh install/96-restore.sh install/97-project-deps.sh install/66-jupyter.sh install/ipython-nvim-markdown.py install/68-nvim.sh install/92-repos.sh install/93-backup.sh install/94-virt.sh install/95-boot-agent.sh \
   install/vm/run.sh install/vm/test-run.sh; do
   if [ -f "$DOTFILES_ROOT/$_f" ]; then
     if case "$_f" in *.py) python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$DOTFILES_ROOT/$_f" 2>/dev/null ;; *) sh -n "$DOTFILES_ROOT/$_f" 2>/dev/null ;; esac; then ok "script $_f (syntax)"; else bad "syntax error: $_f"; fi

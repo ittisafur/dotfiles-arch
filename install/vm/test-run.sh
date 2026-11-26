@@ -64,8 +64,12 @@ echo "copying working tree (uncommitted changes included)..."
 tar -C "$ROOT" --exclude='./.notes' --exclude='*.log' -cf - . | $SSH 'rm -rf ~/dotfiles; mkdir ~/dotfiles && tar -C ~/dotfiles -xf -'
 $SSH 'mkdir -p ~/.tokens && printf "dummy-github-token\n" > ~/.tokens/.github && chmod 700 ~/.tokens && chmod 600 ~/.tokens/.github'
 set +e
-$SSH "export PATH=\$HOME/.local/bin:\$PATH; cd ~/dotfiles && FORCE=1 SKIP='${SKIP:-}' sh install/main.sh" >"$OUT/main.out" 2>&1; echo $? >"$OUT/main.rc"
-$SSH "export PATH=\$HOME/.local/bin:\$PATH; cd ~/dotfiles && sh install/test.sh" >"$OUT/test.out" 2>&1; echo $? >"$OUT/test.rc"
+# TIER=all: everything in the foreground, so the tests below see the finished install.
+$SSH "export PATH=\$HOME/.local/bin:\$PATH; cd ~/dotfiles && TIER=all FORCE=1 SKIP='${SKIP:-}' sh install/main.sh" >"$OUT/main.out" 2>&1; echo $? >"$OUT/main.rc"
+T1=$(sed -n 's/.*time: tier 1 total \([0-9]*\)s.*/\1/p' "$OUT/main.out" | tail -n 1)
+echo "tier-1 seconds: ${T1:-unknown} (target <= ${TIER1_MAX_SECONDS:-600})" | tee "$OUT/tier1.seconds"
+if [ -n "$T1" ] && [ "$T1" -gt "${TIER1_MAX_SECONDS:-600}" ]; then echo "warn: tier 1 took ${T1}s, over the ${TIER1_MAX_SECONDS:-600}s target" >&2; fi
+$SSH "export PATH=\$HOME/.local/bin:\$PATH; cd ~/dotfiles && TEST_TIER=all sh install/test.sh" >"$OUT/test.out" 2>&1; echo $? >"$OUT/test.rc"
 $SSH 'cat /tmp/omarchy-shim.log' >"$OUT/omarchy-shim.log" 2>/dev/null
 $SSH 'for f in /tmp/db-smoke*.out; do echo "## $f"; cat "$f"; done' >"$OUT/db-smoke.out" 2>/dev/null
 $SSH 'cat ~/.local/state/dotfiles/bootstrap-*.log' >"$OUT/bootstrap.log" 2>/dev/null

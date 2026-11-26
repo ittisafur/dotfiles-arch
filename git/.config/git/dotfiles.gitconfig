@@ -1,0 +1,13 @@
+# Managed by ~/dotfiles (stow package `git`, module `git` of install/main.sh).
+# Included from ~/.config/git/config (Omarchy's default stays a plain file, so machine-local
+# writes such as `gh auth setup-git` never land in the repo). No credentials here, ever.
+[user]
+	name = ittisafur
+	email = ittisafur@gmail.com
+[pull]
+	rebase = true
+[push]
+	autoSetupRemote = true
+[rerere]
+	enabled = true
+	autoupdate = true

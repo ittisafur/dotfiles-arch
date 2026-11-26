@@ -12,8 +12,12 @@ OK=''; for _ in $(seq 1 60); do $SSH true 2>/dev/null && { OK=1; break; }; sleep
 [ -n "$OK" ] || { echo "ssh to $IP never became ready" >&2; exit 4; }
 tar -C "$ROOT" --exclude='./.notes' --exclude='*.log' -cf - . | $SSH 'rm -rf ~/dotfiles; mkdir ~/dotfiles && tar -C ~/dotfiles -xf -'
 set +e
-$SSH "cd ~/dotfiles && FORCE=1 SKIP='${SKIP:-}' sh install/main.sh" >"$OUT/main.out" 2>&1; echo $? >"$OUT/main.rc"
-$SSH "cd ~/dotfiles && sh install/test.sh" >"$OUT/test.out" 2>&1; echo $? >"$OUT/test.rc"
+# TIER=all: everything in the foreground, so the tests below see the finished install.
+$SSH "cd ~/dotfiles && TIER=all FORCE=1 SKIP='${SKIP:-}' sh install/main.sh" >"$OUT/main.out" 2>&1; echo $? >"$OUT/main.rc"
+T1=$(sed -n 's/.*time: tier 1 total \([0-9]*\)s.*/\1/p' "$OUT/main.out" | tail -n 1)
+echo "tier-1 seconds: ${T1:-unknown} (target <= ${TIER1_MAX_SECONDS:-600})" | tee "$OUT/tier1.seconds"
+if [ -n "$T1" ] && [ "$T1" -gt "${TIER1_MAX_SECONDS:-600}" ]; then echo "warn: tier 1 took ${T1}s, over the ${TIER1_MAX_SECONDS:-600}s target" >&2; fi
+$SSH "cd ~/dotfiles && TEST_TIER=all sh install/test.sh" >"$OUT/test.out" 2>&1; echo $? >"$OUT/test.rc"
 set -e
 echo "main rc=$(cat "$OUT/main.rc") test rc=$(cat "$OUT/test.rc")"
 [ "$(cat "$OUT/main.rc")" = 0 ] && [ "$(cat "$OUT/test.rc")" = 0 ]

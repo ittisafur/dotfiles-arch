@@ -10,6 +10,36 @@ FORCE=1 ./install/main.sh
 ```
 
 `FORCE=1` is non-interactive and adds you to the `docker` group (log out/in once).  
+
+### Two tiers: work-ready first
+
+| Tier | How | Modules (in order) |
+|------|-----|--------------------|
+| 1 | foreground (target ≤ 10 min) | `deps dirs dotfiles tokens bash git backup restore-work repos mise-core docker postgres mysql` |
+| 2 | detached `systemd-run --user --unit=dotfiles-tier2-<ts>` | `hypr bar apps trackers tailscale remote-wsl passwords devtools jupyter nvim gcloud bengali cursor-agent hermes claude-plugins claude-skills agent-skills hindsight adopt-git repos-extra restore-rest project-deps virt boot-agent` |
+
+```sh
+./install/main.sh --list                 # print both tiers (SKIP/ONLY applied), run nothing
+TIER=all FORCE=1 ./install/main.sh       # everything in the foreground (golden-VM timing test)
+TIER=1 ./install/main.sh                 # tier 1 only        TIER=2 ./install/main.sh   tier 2 only (foreground)
+ONLY="repos project-deps" ./install/main.sh   # just these modules; SKIP="…" still works and wins over ONLY
+curl -fsSL https://boot.levantarlabs.com | TIER=all sh   # one-click, all foreground
+```
+
+- Tier 2 logs to `~/.local/state/dotfiles/tier2-<ts>.log`, keeps `~/.local/state/dotfiles/tier2.status`
+  (`state=running|done|failed`, plus `project_deps_failed=<list>`), runs the full `install/test.sh` at the end and sends a `notify-send` with the
+  result and the re-login checklist: `gcloud auth login` (x3), `aws sso login`, `vercel login`, `railway login`,
+  `firebase login`, `docker login`, `sudo tailscale up`, `bw login`, log out/in once (docker group).
+  Follow it with `tail -f` on the log or `journalctl --user -u dotfiles-tier2-<ts>`.
+- The temporary passwordless-sudo rule (FORCE=1) is handed over to the tier-2 unit and removed when it ends
+  (plus an `ExecStopPost` safety net). A second `ExecStopPost` (`install/tier2-stoppost.sh`) marks
+  `state=failed (unit <result>)` and sends a critical notification if the unit dies before finishing. Without
+  passwordless sudo (checked with `sudo -n -k true`, so a cached tty timestamp does not count) or without a
+  systemd user manager, tier 2 runs in the foreground right after tier 1. Tier 1 ends with
+  `tier 1 complete — tier 2 running in <unit>, log: <path>`.
+- Every module logs `time: <module> start HH:MM:SS` / `time: <module> end HH:MM:SS <n>s rc=<rc>` and each tier
+  `time: tier <n> total <n>s`: `grep '^time:' ~/.local/state/dotfiles/bootstrap-*.log`.
+- `install/test.sh` checks only tier 1 while tier 2 is still running (`TEST_TIER=all` forces the full suite).
 `dirs` seeds `~/.env` with local DB defaults (`undefined` / `password`) if those keys are missing.
 
 After bootstrap, `test.sh` checks MySQL **9.7.x**, Postgres **18.x**, `db-smoke` CRUD, gcp-scripts, and jupyter.
@@ -49,7 +79,8 @@ Run `boot-otp-setup` once yourself (QR for the authenticator, seed to your passw
 
 With `FORCE=1` (or `SUDO_NOPASSWD=1`) `main.sh` installs a **temporary** passwordless-sudo rule for the run and removes it on exit
 (a watchdog removes it even if the run is killed). `SUDO_NOPASSWD=0` opts out. Each module runs isolated; the run ends with an
-ok/skip/failed summary, exits non-zero if anything failed, and logs to `~/.local/state/dotfiles/bootstrap-<ts>.log`.
+ok/skip/failed summary, exits non-zero if anything failed, and logs to `~/.local/state/dotfiles/bootstrap-<ts>.log`
+(tier 2: `tier2-<ts>.log`). The `backup` module no longer restores anything itself: `restore-work` / `restore-rest` do.
 
 ## Backups (`bak`, restic)
 
@@ -106,6 +137,14 @@ Module `virt` sets up libvirt/qemu on the host.
 | `deps` | Install `stow` |
 | `dirs` | Create `~/Works`, `~/Projects`, `~/.env` (+ DB defaults), `~/.tokens`, … |
 | `dotfiles` | Stow `bin bash lazyvim mise tmux omarchy hyprland gcp-scripts` |
+| `git` | Stow `git` (`~/.config/git/dotfiles.gitconfig`: identity, pull/push defaults) and `[include]` it from `~/.config/git/config` (Omarchy's file stays); `gh auth setup-git` when gh is logged in |
+| `mise-core` | `mise install node pnpm python uv go` only (`MISE_CORE_TOOLS`); the rest comes with `devtools` |
+| `docker` | Docker + compose/buildx, `docker.service`, docker group (FORCE=1); `devtools` repeats it idempotently |
+| `repos` / `repos-extra` | Clone missing repos from `install/repos.tsv` (columns: path, URL, class). `repos` (tier 1) = `work` + `own`, work first; `repos-extra` (tier 2) = `fork` + `ref` (third-party). `REPOS_CLASSES` overrides |
+| `restore-work` | With `BACKUP_ADOPT=1` (bootstrap.sh): `bak adopt learnings`, then `bak adopt works` in the foreground (`.env` files, non-git work dirs, unpushed git state; clones fully pushed repos itself). Runs before `repos` (which then skips every dir that already has `.git`). Third-party clones (repos.tsv `fork`/`ref`, `Works/OSS/*`) are deferred with `BAK_ADOPT_GIT_DEFER` (override it to change the globs). Any failure fails the module. `RESTORE_WORKS_BACKGROUND=1` backgrounds works |
+| `adopt-git` | Tier 2: `bak adopt-git` clones the repos `restore-work` deferred (idempotent) |
+| `restore-rest` | With `BACKUP_ADOPT=1`: `bak adopt browsers` + `media` in the background |
+| `project-deps` | Every dir under `~/Works` `~/Projects` with a lockfile: pnpm/bun/yarn/npm, `uv sync`, `poetry install`, `cargo fetch`, `go mod download`, `composer install`; per-project timeout (`PROJECT_DEPS_TIMEOUT`, 600 s) and log in `~/.local/state/dotfiles/project-deps/`; skips a project when its success stamp (`project-deps/stamps/`, lockfile sha256, written only after a clean install) matches and the dep dir exists, and skips third-party clones (`PROJECT_DEPS_ALL=1`); project-local `mise install` output goes to the same log; any failure fails the module (`failed=<list>` in the tier-2 status/notification) |
 | `hypr` | Wire `hypr.personal`, reload Hyprland |
 | `bar` | Quickshell bar scripts + `omarchy restart shell` |
 | `tokens` | `~/.tokens` + bash `exports.sh` (gitignored) |

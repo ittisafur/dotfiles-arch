@@ -1,10 +1,17 @@
-# path (relative to $HOME)	clone URL. Used by install/92-repos.sh. Repos with no remote are not listed (see: bak status).
-Works/AI_Test/AI-Hero-Project-Matt	git@github.com:IlyaGogin/AI-Hero-Project-Matt.git
-Works/HRH/home-reading-helper-backend	https://github.com/bennieking05/home-reading-helper-backend.git
-Works/HRH/home-reading-helper-frontend	https://github.com/bennieking05/home-reading-helper-frontend.git
-Works/LevantarLabs/neocortex	https://github.com/levantarlabs/neocortex.git
-Works/Sandbox/ai-sdk-v6-crash-course	https://github.com/ai-hero-dev/ai-sdk-v6-crash-course.git
-Works/website	https://github.com/ittisafur/website.git
-Projects/agent-skills	https://github.com/ittisafur/agent-skills.git
-Works/LevantarLabs/boot	https://github.com/levantarlabs/boot.git
-Works/LevantarLabs/mem	https://github.com/levantarlabs/mem.git
+# path (relative to $HOME)	clone URL	class. Used by install/92-repos.sh. Repos with no remote are not listed (see: bak status).
+# class: work = office/client repos (tier 1, cloned first) · own = personal repos (tier 1)
+#        fork = personal fork of a big third-party repo (tier 2) · ref = third-party reference/course clones (tier 2)
+# Missing class = own. Non-git work dirs (e.g. Works/HRH/cf-apps/hrh-internals) come back via `bak adopt works`.
+Works/HRH/home-reading-helper-frontend	https://github.com/bennieking05/home-reading-helper-frontend.git	work
+Works/HRH/home-reading-helper-backend	https://github.com/1234-Home-Reading-Helper/home-reading-helper-backend.git	work
+Works/LevantarLabs/neocortex	https://github.com/levantarlabs/neocortex.git	work
+Works/LevantarLabs/boot	https://github.com/levantarlabs/boot.git	work
+Works/LevantarLabs/mem	https://github.com/levantarlabs/mem.git	work
+Works/website	https://github.com/ittisafur/website.git	own
+Projects/agent-skills	https://github.com/ittisafur/agent-skills.git	own
+Works/OSS/hermes-agent	https://github.com/ittisafur/hermes-agent.git	fork
+Works/AI_Test/AI-Hero-Project-Matt	git@github.com:IlyaGogin/AI-Hero-Project-Matt.git	ref
+Works/Sandbox/ai-sdk-v6-crash-course	https://github.com/ai-hero-dev/ai-sdk-v6-crash-course.git	ref
+Works/Sandbox/agents	https://github.com/ed-donner/agents.git	ref
+Works/Sandbox/python-fast-api	https://github.com/rafeuddaraj/python-fast-api.git	ref
+Works/LevantarLabs/500-AI-Agents-Projects	https://github.com/ashishpatel26/500-AI-Agents-Projects.git	ref
