@@ -6,6 +6,11 @@ EXPORTS_SH="${HOME}/.config/bash/exports.sh"
 # Also keep a copy under the bash package tree for reference when stowed later
 EXPORTS_DOTFILES="${DOTFILES_ROOT}/bash/.config/bash/exports.sh"
 
+# name:ENV_VAR. A missing ~/.tokens/.<name> is skipped at shell start (guarded by
+# [ -r ]), so entries for tokens not yet set (anthropic, railway, vercel, supabase)
+# are harmless. resend = the send-only key; the full-access .resend_ittigmail and
+# .resend_ll stay unexported (token-get them when needed). local_ai is NOT mapped to
+# OPENAI_API_KEY here: ~/.config/ai/env does that for the LiteLLM endpoint.
 TOKEN_MAP="
 github:GITHUB_TOKEN
 openai:OPENAI_API_KEY
@@ -20,7 +25,55 @@ boot:BOOT_TOKEN
 r2_access_key_id:R2_ACCESS_KEY_ID
 r2_secret_access_key:R2_SECRET_ACCESS_KEY
 restic_password:RESTIC_PASSWORD
+gemini:GEMINI_API_KEY
+openrouter:OPENROUTER_API_KEY
+cursor_api:CURSOR_API_KEY
+local_ai:LOCAL_AI_API_KEY
+cf_account_token:CLOUDFLARE_ACCOUNT_API_TOKEN
+hf_token:HF_TOKEN
+gitlab:GITLAB_TOKEN
+nvidia_build:NVIDIA_API_KEY
+posthog:POSTHOG_PERSONAL_API_KEY
+livekit_url:LIVEKIT_URL
+livekit_api_key:LIVEKIT_API_KEY
+livekit_api_secret:LIVEKIT_API_SECRET
 "
+
+# ~/.tokens entries deliberately NOT exported (read on demand by their tools / token-get). Shell globs.
+TOKEN_NOT_EXPORTED="restic_* r2_* boot vm* browse_* mem* hindsight resend_ll resend_ittigmail openrouter_spare cf_account_id local_ai_backend AGENT.md"
+
+# _token_not_exported name basename : 0 when either matches a TOKEN_NOT_EXPORTED pattern.
+# Globbing is off while the list is split, so a pattern never expands against the cwd.
+_token_not_exported() {
+  case $- in *f*) _nf=1 ;; *) _nf= ;; esac
+  set -f
+  _hit=1
+  for _pat in $TOKEN_NOT_EXPORTED; do
+    # shellcheck disable=SC2254
+    case "$1" in $_pat) _hit=0; break ;; esac
+    # shellcheck disable=SC2254
+    case "$2" in $_pat) _hit=0; break ;; esac
+  done
+  [ -n "$_nf" ] || set +f
+  return "$_hit"
+}
+
+# _tokens_unmapped_warn: one warning per ~/.tokens entry that is neither in TOKEN_MAP nor in
+# TOKEN_NOT_EXPORTED (names only, never values), so a new token never silently goes unexported.
+_tokens_unmapped_warn() {
+  [ -d "$TOKENS_DIR" ] || return 0
+  for _f in "$TOKENS_DIR"/.[!.]* "$TOKENS_DIR"/*; do
+    [ -e "$_f" ] || [ -L "$_f" ] || continue
+    _b=${_f##*/}
+    _k=${_b#.}
+    _known=
+    for line in $TOKEN_MAP; do
+      [ "${line%%:*}" = "$_k" ] && { _known=1; break; }
+    done
+    [ -n "$_known" ] || ! _token_not_exported "$_k" "$_b" || _known=1
+    [ -n "$_known" ] || warn "~/.tokens/$_b is not exported (add it to TOKEN_MAP or TOKEN_NOT_EXPORTED in install/50-tokens.sh)"
+  done
+}
 
 _token_path() {
   _name=$1
@@ -73,5 +126,6 @@ install_tokens() {
   _write_exports_to "$EXPORTS_SH"
   # Mirror into dotfiles tree (gitignored) so stow does not fight a real file.
   _write_exports_to "$EXPORTS_DOTFILES"
+  _tokens_unmapped_warn
   log "token scaffold ready (mode 700). Add secrets with token-set <name>"
 }
