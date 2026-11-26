@@ -1,0 +1,24 @@
+#!/bin/sh
+# Launch cursor-agent with Wayland clipboard env + ensure Linux image-paste patch is applied.
+# Use this (or alias `a`) instead of bare `agent` / `cursor-agent` on Omarchy.
+#
+#   agent-wayland [args...]
+#
+set -eu
+
+if command -v cursor-agent-clipboard-patch >/dev/null 2>&1; then
+  cursor-agent-clipboard-patch >/dev/null 2>&1 || true
+fi
+
+uid=$(id -u)
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$uid}
+if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -S "$XDG_RUNTIME_DIR/wayland-1" ]; then
+  export WAYLAND_DISPLAY=wayland-1
+elif [ -z "${WAYLAND_DISPLAY:-}" ] && [ -S "$XDG_RUNTIME_DIR/wayland-0" ]; then
+  export WAYLAND_DISPLAY=wayland-0
+fi
+
+if command -v cursor-agent >/dev/null 2>&1; then
+  exec cursor-agent "$@"
+fi
+exec agent "$@"

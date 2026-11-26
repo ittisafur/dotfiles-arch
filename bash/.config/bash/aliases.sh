@@ -46,7 +46,9 @@ fi
 if command -v codex >/dev/null 2>&1; then
   alias cy='codex --approve-for-me'
 fi
-if command -v cursor-agent >/dev/null 2>&1; then
+if command -v agent-wayland >/dev/null 2>&1; then
+  alias a='agent-wayland'
+elif command -v cursor-agent >/dev/null 2>&1; then
   alias a='cursor-agent'
 elif command -v agent >/dev/null 2>&1; then
   alias a='agent'

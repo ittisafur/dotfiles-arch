@@ -1,0 +1,31 @@
+#!/bin/sh
+# Quick check: Wayland env + wl-paste PNG + agent patch trees.
+set -eu
+
+ok=0
+fail=0
+pass() { printf 'ok  %s\n' "$1"; ok=$((ok + 1)); }
+bad() { printf 'FAIL %s\n' "$1"; fail=$((fail + 1)); }
+
+[ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ] || bad "WAYLAND_DISPLAY and DISPLAY unset (run from a graphical session)"
+[ -n "${WAYLAND_DISPLAY:-}" ] && pass "WAYLAND_DISPLAY=$WAYLAND_DISPLAY"
+
+if command -v wl-paste >/dev/null 2>&1; then
+  if wl-paste --list-types 2>/dev/null | grep -qx image/png; then
+    nbytes=$(wl-paste --type image/png 2>/dev/null | wc -c | tr -d ' ')
+    [ "${nbytes:-0}" -gt 8 ] && pass "clipboard has image/png (${nbytes} bytes)" || bad "image/png type listed but empty"
+  else
+    bad "clipboard has no image/png (copy a screenshot first)"
+  fi
+else
+  bad "wl-paste not in PATH"
+fi
+
+if cursor-agent-clipboard-patch 2>&1 | grep -q 'ok ('; then
+  pass "cursor-agent-clipboard-patch"
+else
+  bad "cursor-agent-clipboard-patch"
+fi
+
+[ "$fail" -eq 0 ] || { printf '\nRestart the agent TUI (quit fully, then: agent-wayland) and use Ctrl+V in the prompt.\n'; exit 1; }
+printf '\nFoot paste is Control+Shift+V; Ctrl+V is for the agent TUI image attach.\n'

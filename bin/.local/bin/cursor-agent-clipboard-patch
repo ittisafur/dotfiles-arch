@@ -89,17 +89,18 @@ collect_dists() {
   done
 }
 
-find_target() {
+find_targets() {
   _dist=$1
   [ -d "$_dist" ] || return 1
+  _n=0
   for _f in "$_dist"/*.js; do
     [ -f "$_f" ] || continue
     grep -Fq 'wl-paste' "$_f" 2>/dev/null || continue
     grep -Fq 'maxBuffer:52428800' "$_f" 2>/dev/null || continue
     printf '%s\n' "$_f"
-    return 0
+    _n=$((_n + 1))
   done
-  return 1
+  [ "$_n" -gt 0 ]
 }
 
 patch_one() {
@@ -119,14 +120,20 @@ patch_one() {
   fi
   _tmp=$(mktemp)
   python3 - "$_target" "$_tmp" <<'PY'
-import sys
+import re, sys
 src, dst = sys.argv[1], sys.argv[2]
+text = open(src, "r", encoding="utf-8", errors="surrogateescape").read()
 old = '(0,s.execFile)(e,Array.from(t),{timeout:n,maxBuffer:52428800})'
 new = '(0,s.execFile)(e,Array.from(t),{timeout:n,maxBuffer:52428800,encoding:"buffer"})'
-text = open(src, "r", encoding="utf-8", errors="surrogateescape").read()
-if old not in text:
-    raise SystemExit("pattern missing at write time")
-open(dst, "w", encoding="utf-8", errors="surrogateescape").write(text.replace(old, new, 1))
+if old in text:
+    text = text.replace(old, new)
+else:
+    # Newer bundles: execFile before Buffer.concat in clipboard helper
+    pat = r'\(0,s\.execFile\)\(e,Array\.from\(t\),\{timeout:n,maxBuffer:52428800\}\)'
+    text, n = re.subn(pat, new, text)
+    if n == 0:
+        raise SystemExit("pattern missing at write time")
+open(dst, "w", encoding="utf-8", errors="surrogateescape").write(text)
 PY
   cp -f "$_tmp" "$_target"
   rm -f "$_tmp"
@@ -147,13 +154,15 @@ FAIL=0
 COUNT=0
 printf 'version=%s\n' "$VERSION"
 for DIST in $DISTS; do
-  TARGET=$(find_target "$DIST") || {
+  TARGETS=$(find_targets "$DIST") || {
     printf 'cursor-agent-clipboard-patch: no clipboard helper under %s\n' "$DIST" >&2
     FAIL=1
     continue
   }
-  COUNT=$((COUNT + 1))
-  patch_one "$TARGET" || FAIL=1
+  for TARGET in $TARGETS; do
+    COUNT=$((COUNT + 1))
+    patch_one "$TARGET" || FAIL=1
+  done
 done
 
 [ "$COUNT" -gt 0 ] || die "no clipboard helper JS found"
