@@ -1,8 +1,8 @@
 [Unit]
-Description=bak: weekly maintenance
+Description=bak: daily maintenance (04:30)
 
 [Timer]
-OnCalendar=Sun *-*-* 04:30:00
+OnCalendar=*-*-* 04:30:00
 RandomizedDelaySec=600
 Persistent=true
 Unit=bak-maintenance.service

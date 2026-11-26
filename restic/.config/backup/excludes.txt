@@ -60,3 +60,14 @@ storybook-static
 ai1wm-backups
 wp-admin
 wp-includes
+# per-project (audit 2026-11-27): bundled WordPress plugins/themes of the old Kanarys export (re-downloadable; ~400 MB),
+# a 55 MB kubectl binary dropped into the HRH backend checkout. The custom code in there stays (negated patterns:
+# restic applies them in order, the last match wins; the parent dir itself is not excluded, only its children).
+**/WPprojects/storage-*/wp-content/plugins/*
+!**/WPprojects/storage-*/wp-content/plugins/scorecard-email-reminders
+**/WPprojects/storage-*/wp-content/themes/*
+!**/WPprojects/storage-*/wp-content/themes/*-child
+**/home-reading-helper-backend/kubectl
+# NOT excluded on purpose: every lockfile/manifest (package.json, *-lock.*, yarn.lock, bun.lock*, uv.lock,
+# poetry.lock, requirements*.txt, pyproject.toml, Cargo.*, go.mod/go.sum, composer.*, Gemfile*) stays in the snapshot.
+# .git dirs of fully pushed repos are excluded dynamically (bak writes <state>/git-excludes.txt before each works run).

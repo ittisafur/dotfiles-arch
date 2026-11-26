@@ -29,3 +29,18 @@ SingletonSocket
 lockfile
 cache2
 startupCache
+# churn trimmed 2026-11-27 (rebuilt or re-downloaded by the browser; ~-400 MiB, most of the hourly churn)
+**/IndexedDB/https_web.whatsapp.com_*
+Safe Browsing
+CertificateRevocation
+Shared Dictionary
+SODALanguagePacks
+SODA
+WasmTtsEngine
+GPUPersistentCache
+adblock_cache
+Crash Reports
+*.pma
+Reporting and NEL*
+Network Action Predictor*
+security_state

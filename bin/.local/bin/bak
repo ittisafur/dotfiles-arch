@@ -4,7 +4,12 @@
 #
 #   bak init                          create the LOCAL repo; also the remote one when reachable
 #   bak run [learnings|works|browsers|tabs|history|media|all]... [--dry-run]  stage 1: back up to the local repo (never uses the network); multiple tags ok
-#   bak push                          stage 2: restic copy local -> R2 (retry+backoff, resumable, kill-safe, flock)
+#   bak push                          stage 2: per tag, local forget (keep_for, no prune) then restic copy of the tag's LATEST
+#                                     snapshot only -> R2 (retry+backoff, resumable, kill-safe, flock). The id list and the
+#                                     latest id are read BEFORE the copy, the copy names that id, and only ids read then are
+#                                     marked pushed (a snapshot made during the copy stays pending); a tag whose local listing
+#                                     fails is skipped with a warning. Then refreshes the cached R2 size (budget alert) at most
+#                                     every BAK_REMOTE_SIZE_TTL (3600 s)
 #   bak changed                       print space-separated tags whose sources look newer than last-$tag.ts (cheap; no restic dry-run)
 #   bak pending-bytes                 sum data_added_packed (else data_added) for local snapshots not yet in pushed.ids
 #   bak shutdown-push                 best-effort: push only if pending-bytes <= BAK_PUSH_DEFER_BYTES (default 800 MiB), else skip (for ExecStop)
@@ -17,24 +22,42 @@
 #   bak snapshots [--remote]
 #   bak check [--remote] [--quick]    local: structure + 10% data. remote: structure only (data reads cost on IA)
 #   bak forget [--dry-run] [--remote] per-tag retention, see keep_for (local prunes; remote does not)
-#   bak maintenance                   weekly: local forget+prune+check; remote forget, monthly prune/data-check, optional copy
+#   bak maintenance                   daily 04:30: local forget+prune+check; remote forget + prune (every BAK_REMOTE_PRUNE_DAYS,
+#                                     --max-unused 2%, bounded repack) + structure check, monthly 5% data check, optional copy
 #   bak copy                          copy local -> BAK_REPOSITORY2 (optional second remote, e.g. rclone:gdrive:backup)
 #   bak restore <tag> <dir> [snap]    read from local if it has the tag, else from R2 (refuses / and $HOME)
 #   bak adopt [learnings|works|browsers|tabs|media] [--background]   fresh machine: restore without overwriting existing files
+#                                     (works: then re-clones every dropped .git from git-remotes.tsv, see below)
+#   bak adopt-git [--all]             clone the .git of repos `bak adopt works` deferred (BAK_ADOPT_GIT_DEFER); --all: every
+#                                     recorded repo that still has no .git (e.g. failed clones). Same clone code; idempotent
 #   bak drill                         restore learnings to a scratch dir and verify it
 #   bak r2-setup [--apply]            Cloudflare bucket + 90-day Infrequent Access rule (dry-run by default)
 #
 # Tags: learnings (hourly) = every .notes dir, claude-mem (SQLite-safe copy), ~/.claude memory/plans, agent-skills,
 #                            Hindsight agent-memory DB (pg_dump + scratch-restore check + redacted JSONL export) and the mem0
 #                            trial's dumps pulled from WSL over ssh (BAK_HINDSIGHT_*, BAK_MEM0_SSH; best effort, never fatal)
-#       works     (daily)  = ~/Works ~/Projects ~/Documents ~/dotfiles incl. .git, minus dependency dirs, PLUS every
+#       works     (daily)  = ~/Works ~/Projects ~/Documents ~/dotfiles incl. every manifest/lockfile, minus dependency dirs
+#                            (reinstalled on the new machine). .git only when needed: before each run bak writes
+#                            <state>/git-excludes.txt (2nd --exclude-file) with <repo>/.git of every repo whose history is
+#                            all on ONE validated remote (origin, else the first; network URL with fetched refs): no stash,
+#                            no worktrees/submodule gitdirs, no branch ahead of or [gone] from its upstream, no repo-local
+#                            user.* config, and no commit reachable from a branch, tag or HEAD missing from that remote's
+#                            tracking refs. Every other repo keeps .git (BAK_WORKS_GIT_EXCLUDE=0 keeps all). The remotes
+#                            (<state>/git-remotes.tsv: path, remote, url without an https password, branch, HEAD) ride in the
+#                            snapshot (verified after each run); `bak adopt works` clones them back under the restored working
+#                            tree (restored files win; git@github.com: is cloned over https, ssh runs BatchMode, no prompts,
+#                            BAK_ADOPT_CLONE_TIMEOUT per clone). Repos matching BAK_ADOPT_GIT_DEFER (space-separated globs
+#                            relative to $HOME, e.g. "Works/OSS/* Works/Sandbox/*"; default empty) are not cloned but listed
+#                            in <state>/adopt-git-deferred.tsv for `bak adopt-git`. Failed clones are listed in the summary,
+#                            <state>/adopt-git-failed.tsv and the adopt status file. PLUS every
 #                            project dir found under $HOME outside those roots (git or not; see `bak projects`). A project
 #                            is a dir directly holding .git, package.json, pyproject.toml, Cargo.toml, go.mod, Makefile,
 #                            Dockerfile, .notes ... Topmost only; skipped if > BAK_PROJECT_MAX_GB after dependency excludes.
 #                            Final list: <state>/projects.list. `bak adopt works` restores them to their original paths.
-#       browsers  (hourly, only while no browser runs) = Chrome/Chromium/Brave/Vivaldi/Edge/Firefox profiles (cookies, extensions,
+#       browsers  (hourly, only while no browser runs; kept 3 daily + 2 weekly) = Chrome/Chromium/Brave/Vivaldi/Edge/Firefox profiles (cookies, extensions,
 #                            logins) + ~/.local/share/keyrings (the key that decrypts them with --password-store=gnome-libsecret),
-#                            minus caches (restic/.config/backup/excludes-browsers.txt). A live profile is NEVER copied: with a
+#                            minus caches and rebuildable churn (Safe Browsing, CRL sets, SODA, WhatsApp IndexedDB, ...:
+#                            restic/.config/backup/excludes-browsers.txt). A live profile is NEVER copied: with a
 #                            browser open the run is skipped. Restore: `bak adopt browsers` (BAK_ADOPT_REPLACE_BROWSERS=1 moves
 #                            an existing profile/keyring aside as *.pre-adopt.<ts> first). Logins only decrypt on a machine
 #                            whose login password matches the old one (or after unlocking the restored keyring once).
@@ -55,7 +78,10 @@
 #   BAK_TOKENS_DIR BAK_STATE_DIR BAK_EXCLUDES BAK_CLAUDE_MEM_DIR BAK_WORKS_ROOTS BAK_NOTES_ROOT BAK_HOST
 #   BAK_PROJECT_DISCOVERY (0=off) BAK_PROJECT_DEPTH (4) BAK_PROJECT_MAX_GB (5) BAK_PROJECT_MARKERS (override, space separated
 #   names/globs) BAK_PROJECT_EXCLUDE (space separated extra path globs)
-#   BAK_REMOTE_MAX_UNUSED (10%) BAK_REMOTE_MAX_REPACK (1G) BAK_REMOTE_PRUNE_DAYS (7) BAK_CHECK_SUBSET (10%)
+#   BAK_REMOTE_MAX_UNUSED (2%; 0 would repack partly-used cold Infrequent Access packs every day) BAK_REMOTE_MAX_REPACK (2G)
+#   BAK_REMOTE_PRUNE_DAYS (1) BAK_CHECK_SUBSET (10%)
+#   BAK_REMOTE_SIZE_TTL (3600 s, R2 size refresh after a push)  BAK_WORKS_GIT_EXCLUDE (1)  BAK_ADOPT_CLONE_TIMEOUT (600 s)
+#   BAK_ADOPT_GIT_DEFER (empty; see works above)
 #   BAK_KEEP_<TAG> (override one tag's retention)  BAK_MAINT_LOCK_WAIT (3600 s)  BAK_REMOTE_BUDGET (bytes, default 6 GiB)
 #   BAK_PUSH_DEFER_BYTES (838860800 = 800 MiB): sync-shutdown / bak shutdown-push skip a blocking push above this estimate
 #   BAK_SHUTDOWN_PUSH_SEC (90): hard timeout for bak shutdown-push
@@ -275,14 +301,30 @@ local_ready() {
   restic unlock >/dev/null 2>&1 || true
 }
 
-local_ids() { # [tag] -> full snapshot ids in the local repo
-  use_local
-  restic snapshots ${1:+--tag "$1"} --json 2>/dev/null | grep -oE '"id":"[0-9a-f]{64}"' | cut -d'"' -f4 || true
+snap_ids() { # json on stdin -> full snapshot ids in restic's order (oldest first)
+  grep -oE '"id":"[0-9a-f]{64}"' | cut -d'"' -f4 || true
 }
 
-unpushed_ids() { # [tag]
+local_ids() { # [tag] [extra restic snapshots args...] -> full snapshot ids in the local repo (oldest first)
+  # A failed listing is NOT "no snapshots": warn and return 1 so callers can skip / report unknown.
+  local tag=${1:-} out err
+  [ "$#" -eq 0 ] || shift
+  use_local
+  err=$(mktemp "$STATE_DIR/ids-err.XXXXXX") || { warn "local snapshot listing: no temp file in $STATE_DIR"; return 1; }
+  if ! out=$(restic --no-lock snapshots ${tag:+--tag "$tag"} "$@" --json 2>"$err"); then
+    warn "local snapshot listing${tag:+ for $tag} failed ($(tail -n1 "$err" | cut -c1-120))"
+    rm -f "$err"; return 1
+  fi
+  rm -f "$err"
+  snap_ids <<<"$out"
+}
+
+unpushed_ids() { # [tag] -> local ids not in pushed.ids; returns 1 (after a warning) when the listing failed
+  local ids
   touch "$STATE_DIR/pushed.ids"
-  local_ids "${1:-}" | grep -vxFf "$STATE_DIR/pushed.ids" || true
+  ids=$(local_ids "${1:-}") || return 1
+  [ -n "$ids" ] || return 0
+  grep -vxFf "$STATE_DIR/pushed.ids" <<<"$ids" || true
 }
 
 # Cheap "sources newer than last stamp?" for sync-shutdown. Empty stamp => dirty.
@@ -340,7 +382,8 @@ tag_changed() { # tag -> 0 if dirty
         rel=${d#"$HOME/"}
         # No prior stage for this path => dirty. Else itemize changes without copying.
         if [ ! -d "$ts/$rel" ]; then return 0; fi
-        if rsync -ani --delete -- "$d/" "$ts/$rel/" 2>/dev/null | grep -q .; then return 0; fi
+        # capture, not `| grep -q`: under pipefail rsync's SIGPIPE would read as "unchanged"
+        if [ -n "$(rsync -ani --delete -- "$d/" "$ts/$rel/" 2>/dev/null || true)" ]; then return 0; fi
       done < <(for p in $BROWSER_PATHS; do [ -d "$p" ] && find "$p" -maxdepth 4 -type d \( -name Sessions -o -name sessionstore-backups \) -print0 2>/dev/null; done)
       [ "$found" -eq 0 ] && return 1
       # Stage has leftovers the live tree dropped
@@ -379,13 +422,17 @@ cmd_pending_bytes() { # stdout: integer bytes estimated for unpushed local snaps
   touch "$STATE_DIR/pushed.ids"
   if ! command -v python3 >/dev/null 2>&1; then
     # No python: if anything is unpushed, report the defer limit so callers skip a blocking push.
-    if [ -n "$(unpushed_ids)" ]; then printf '%s\n' "${BAK_PUSH_DEFER_BYTES:-838860800}"; else printf '0\n'; fi
+    # (an unreadable listing counts as "something unpushed": the safe answer for a shutdown decision)
+    local u; if ! u=$(unpushed_ids) || [ -n "$u" ]; then printf '%s\n' "${BAK_PUSH_DEFER_BYTES:-838860800}"; else printf '0\n'; fi
     return 0
   fi
   local tmp
   tmp=$(mktemp "$STATE_DIR/pending.XXXXXX")
   TMPDIRS+=("$tmp")
-  RESTIC_REPOSITORY=$LOCAL_REPO restic snapshots --json >"$tmp" 2>/dev/null || echo '[]' >"$tmp"
+  if ! RESTIC_REPOSITORY=$LOCAL_REPO restic --no-lock snapshots --json >"$tmp" 2>/dev/null; then
+    # unknown is not zero: report the defer limit so a shutdown never starts a blocking push on a guess
+    warn "pending-bytes: local snapshot listing failed"; printf '%s\n' "${BAK_PUSH_DEFER_BYTES:-838860800}"; return 0
+  fi
   python3 - "$tmp" "$STATE_DIR/pushed.ids" <<'PY'
 import json, sys
 pushed = set()
@@ -577,7 +624,7 @@ hs_stage_db() {
     fi
   fi
   tmp=$(mktemp -d "$HS_STATE/dump.XXXXXX"); TMPDIRS+=("$tmp")
-  if ! docker exec "$HS_CONTAINER" sh -c 'pg_dump -U "$POSTGRES_USER" -Fc --no-owner --no-privileges "$1"' sh "$HS_DB" >"$tmp/hindsight.dump" 2>"$tmp/dump.err"; then
+  if ! docker exec "$HS_CONTAINER" sh -c 'pg_dump -U "$POSTGRES_USER" -Fc -Z0 --no-owner --no-privileges "$1"' sh "$HS_DB" >"$tmp/hindsight.dump" 2>"$tmp/dump.err"; then
     warn "hindsight: pg_dump failed ($(tail -n1 "$tmp/dump.err" | cut -c1-120)); keeping the previous dump"; HS_STATUS=stale; return 0
   fi
   toc=$(docker exec -i "$HS_CONTAINER" pg_restore -l <"$tmp/hindsight.dump" 2>/dev/null || true)
@@ -674,7 +721,7 @@ hs_write_restore_txt() {
 Agent-memory backup (staged by `bak`, tag learnings). Everything here is encrypted by the restic repository.
 
 Files
-  hindsight.dump              pg_dump -Fc of database "hindsight" (exact copy of the Hindsight bank)
+  hindsight.dump              pg_dump -Fc -Z0 (uncompressed custom format, so restic dedups it) of database "hindsight" (exact copy of the Hindsight bank)
   hindsight-memories.jsonl    portable, secret-redacted export of every memory unit (works without Hindsight)
   meta/hindsight.meta         when it was taken, sha256, size, Hindsight image, pgvector + alembic versions
   meta/hindsight.rowcounts.tsv  row counts of the restored copy (what `bak drill` compares against)
@@ -822,14 +869,21 @@ backup_tag() { # tag dry-run(0/1)  — runs against the LOCAL repo only
       rm -f "$list"
       if [ "$dry" = 0 ] && [ "$rc" -eq 0 ]; then
         # Guard: excludes (e.g. a .cache component in the state path) must never silently drop the DB copies.
-        if ! restic ls latest --tag learnings --host "$BAK_HOST" "$STAGING/meta/home" 2>/dev/null | grep -q 'meta/home$'; then
-          warn "learnings snapshot is MISSING the staged claude-mem copies ($STAGING) — an exclude pattern matched the state dir"
+        # Capture first, grep after: `restic ls | grep -q` under pipefail fails at random (grep exits on the first
+        # match, restic dies of SIGPIPE) and raised false MISSING alerts. --no-lock: a read must not race a lock.
+        local lsout
+        if ! lsout=$(restic --no-lock ls latest --tag learnings --host "$BAK_HOST" --recursive "$STAGING" 2>&1); then
+          warn "learnings: could not verify the new snapshot (restic ls failed: $(tail -n1 <<<"$lsout" | cut -c1-120))"
           rc=1
-        fi
-        if [ -f "$HS_STATE/out/hindsight.dump" ] &&
-           ! restic ls latest --tag learnings --host "$BAK_HOST" "$STAGING/hindsight" 2>/dev/null | grep -q 'hindsight/hindsight.dump$'; then
-          warn "learnings snapshot is MISSING the staged Hindsight dump ($STAGING/hindsight) — an exclude pattern matched the state dir"
-          rc=1
+        else
+          if ! grep -q 'meta/home$' <<<"$lsout"; then
+            warn "learnings snapshot is MISSING the staged claude-mem copies ($STAGING) — an exclude pattern matched the state dir"
+            rc=1
+          fi
+          if [ -f "$HS_STATE/out/hindsight.dump" ] && ! grep -q 'hindsight/hindsight.dump$' <<<"$lsout"; then
+            warn "learnings snapshot is MISSING the staged Hindsight dump ($STAGING/hindsight) — an exclude pattern matched the state dir"
+            rc=1
+          fi
         fi
       fi
       ;;
@@ -845,7 +899,27 @@ backup_tag() { # tag dry-run(0/1)  — runs against the LOCAL repo only
       else
         printf '%s\n' "${roots[@]}" >"$STATE_DIR/projects.list.new" && mv "$STATE_DIR/projects.list.new" "$STATE_DIR/projects.list"
       fi
+      # .git only when needed: fully pushed repos are re-cloned by `bak adopt works` from git-remotes.tsv (in the snapshot).
+      # Any failure here keeps every .git (the safe side).
+      local gx=0
+      if [ "${BAK_WORKS_GIT_EXCLUDE:-1}" != 0 ] && works_git_prepare "${roots[@]}"; then
+        args+=(--exclude-file "$STATE_DIR/git-excludes.txt"); roots+=("$STATE_DIR/git-remotes.tsv"); gx=1
+      else
+        warn "works: .git exclusion off or failed; every .git is backed up"
+      fi
       restic "${args[@]}" "${roots[@]}" || rc=$?
+      if [ "$gx" = 1 ] && [ "$dry" = 0 ] && { [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]; }; then
+        # Same guard as learnings: dropped .git dirs are only recoverable through git-remotes.tsv, so it must be IN the
+        # snapshot (an exclude pattern matching the state dir would silently lose it). Capture, then grep (pipefail).
+        local lsout
+        if ! lsout=$(restic --no-lock ls latest --tag works --host "$BAK_HOST" --recursive "$STATE_DIR/git-remotes.tsv" 2>&1); then
+          warn "works: could not verify the new snapshot (restic ls failed: $(tail -n1 <<<"$lsout" | cut -c1-120))"
+          rc=1
+        elif ! grep -q '/git-remotes\.tsv$' <<<"$lsout"; then
+          warn "works snapshot is MISSING $STATE_DIR/git-remotes.tsv — dropped .git dirs could not be re-cloned; an exclude pattern matched the state dir"
+          rc=1
+        fi
+      fi
       ;;
     browsers)
       local b roots=()
@@ -959,11 +1033,16 @@ cmd_init() {
 
 # ---------- stage 2: push (local -> remote) ----------
 
-mark_pushed() { { cat "$STATE_DIR/pushed.ids" 2>/dev/null || true; local_ids "$1"; } | sort -u >"$STATE_DIR/pushed.ids.new"; mv "$STATE_DIR/pushed.ids.new" "$STATE_DIR/pushed.ids"; }
+mark_pushed() { # id... : add exactly these ids (read BEFORE the copy) to pushed.ids; a snapshot made meanwhile stays pending
+  [ "$#" -gt 0 ] || return 0
+  { cat "$STATE_DIR/pushed.ids" 2>/dev/null || true; printf '%s\n' "$@"; } | sort -u >"$STATE_DIR/pushed.ids.new" &&
+    mv "$STATE_DIR/pushed.ids.new" "$STATE_DIR/pushed.ids"
+}
 
 push_alert_check() {
-  local unp base age last
-  unp=$(unpushed_ids | wc -l)
+  local unp base age last ids
+  ids=$(unpushed_ids) || return 0   # listing failed (already warned): no alert decision possible
+  unp=$(grep -c . <<<"$ids" || true)
   [ "$unp" -gt 0 ] || return 0
   base=$(stamp last-push.ts); [ -n "$base" ] || base=$(stamp push-first-attempt.ts); [ -n "$base" ] || base=$(now)
   age=$(( $(now) - base ))
@@ -977,14 +1056,39 @@ push_alert_check() {
   fi
 }
 
-push_tag() { # tag -> 0 ok, 1 failed (online but copy failed), 2 went offline
-  local tag=$1 attempt=1 delay=$PUSH_BACKOFF rc
-  local -a lim; mapfile -t lim < <(lim_args)
+local_forget_tag() { # tag: apply keep_for to the LOCAL repo (no prune: `bak maintenance` reclaims space). Best effort.
+  local out
+  # shellcheck disable=SC2046
+  if ! out=$(RESTIC_REPOSITORY=$LOCAL_REPO restic forget --retry-lock 2m --group-by host,tags --tag "$1" $(keep_for "$1") 2>&1); then
+    warn "push $1: local forget failed ($(tail -n1 <<<"$out" | cut -c1-120)); copying the latest snapshot anyway"
+  fi
+  return 0
+}
+
+push_tag() { # tag -> 0 ok, 1 failed (online but copy failed), 2 went offline, 3 local listing failed (tag skipped).
+  # Copies only the tag's LATEST local snapshot: older unpushed ones (e.g. hourly runs while offline) would mostly be thinned
+  # out by retention on R2 anyway, so they are skipped but count as superseded. Race-free: the full id list is read FIRST,
+  # then the latest id; the copy names that id, and on success exactly the listed ids are marked pushed. A snapshot created
+  # after the listing (a backup finishing during a long copy) is neither copied nor marked, so it stays pending.
+  local tag=$1 attempt=1 delay=$PUSH_BACKOFF rc latest
+  local -a lim ids=(); mapfile -t lim < <(lim_args)
+  local all; all=$(local_ids "$tag") || { warn "push $tag: skipped (cannot list local snapshots)"; return 3; }
+  [ -n "$all" ] || return 0   # nothing of this tag yet
+  mapfile -t ids <<<"$all"
+  # --latest 1 is per host+paths group (works paths change with discovered projects): restic sorts oldest first, take the last
+  latest=$(local_ids "$tag" --latest 1) || { warn "push $tag: skipped (cannot read the latest snapshot id)"; return 3; }
+  latest=$(tail -n1 <<<"$latest")
+  [ -n "$latest" ] || { warn "push $tag: skipped (no latest snapshot id)"; return 3; }
+  # A latest id that was not in the first listing (made in between) is still copied; only listed ids up to it get marked.
+  local i; for i in "${!ids[@]}"; do [ "${ids[$i]}" = "$latest" ] && { ids=("${ids[@]:0:i+1}"); break; }; done
   while :; do
     rc=0
     RESTIC_REPOSITORY=$REMOTE_REPO RESTIC_FROM_REPOSITORY=$LOCAL_REPO \
-      timeout --foreground "$PUSH_TIMEOUT" restic copy --tag "$tag" --retry-lock 5m "${lim[@]}" || rc=$?
-    [ "$rc" -eq 0 ] && return 0
+      timeout --foreground "$PUSH_TIMEOUT" restic copy --retry-lock 5m "${lim[@]}" "$latest" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      mark_pushed "${ids[@]}" || { warn "push $tag: copied but could not update pushed.ids"; return 1; }
+      return 0
+    fi
     remote_online || { warn "push $tag: network went away (will resume on the next run)"; return 2; }
     [ "$attempt" -lt "$PUSH_RETRIES" ] || { warn "push $tag: failed after $attempt attempts (rc=$rc)"; return 1; }
     warn "push $tag: attempt $attempt failed (rc=$rc); retrying in ${delay}s"
@@ -1010,16 +1114,25 @@ cmd_push() {
   RESTIC_REPOSITORY=$LOCAL_REPO restic unlock >/dev/null 2>&1 || true
   local t rc=0 r
   for t in $ALL_TAGS; do   # small and precious first, bulky and secondary last
+    local_forget_tag "$t"   # push only what retention keeps
     r=0; push_tag "$t" || r=$?
     case $r in
-      0) mark_pushed "$t" ;;
+      0) ;;
       2) push_alert_check; return 0 ;;
+      3) rc=1 ;;   # warned in push_tag; the other tags still go
       *) rc=1 ;;
     esac
   done
   if [ "$rc" -eq 0 ]; then
     now >"$STATE_DIR/last-push.ts"; rm -f "$STATE_DIR/push-alert.ts"
     say "push: ok"
+    # keep the R2 size / budget alert real (index read; at most once per BAK_REMOTE_SIZE_TTL, never fails the push)
+    local rs_ts=; [ -r "$STATE_DIR/remote-size" ] && read -r rs_ts _ <"$STATE_DIR/remote-size" 2>/dev/null || true
+    case ${rs_ts:-x} in *[!0-9]*) rs_ts=0 ;; esac
+    if [ $(( $(now) - rs_ts )) -ge "${BAK_REMOTE_SIZE_TTL:-3600}" ]; then
+      local rsr=0; (remote_size_refresh) >/dev/null || rsr=$?   # stderr kept: its own warnings (python3 missing) show
+      [ "$rsr" -ne 1 ] || warn "push: could not refresh the R2 size (bak status shows the older value)"
+    fi
   fi
   push_alert_check
   return "$rc"
@@ -1107,7 +1220,139 @@ git_scan() { # stdout TSV: path<TAB>dirty<TAB>unpushed<TAB>hasremote(0|1) for ev
     dirty=$(git_ro -C "$r" status --porcelain 2>/dev/null | wc -l)
     unp=$(git_ro -C "$r" log --oneline --branches --not --remotes 2>/dev/null | wc -l)
     printf '%s\t%s\t%s\t%s\n' "$r" "$dirty" "$unp" "$([ -n "$rem" ] && echo 1 || echo 0)"
-  done < <(for p in $WORKS_ROOTS; do [ -d "$p" ] && find "$p" -maxdepth 5 \( -name node_modules -o -name vendor -o -name target -o -name python_modules \) -prune -o -type d -name .git -print0 2>/dev/null; done)
+  done < <(git_repo_dirs $WORKS_ROOTS)
+}
+
+git_repo_dirs() { # root... -> NUL-separated .git dirs (shared by git_scan and the works .git excludes)
+  local p
+  for p in "$@"; do
+    [ -d "$p" ] && find "$p" -maxdepth 5 \( -name node_modules -o -name vendor -o -name target -o -name python_modules \) -prune -o -type d -name .git -print0 2>/dev/null
+  done
+  return 0
+}
+
+git_url_clean() { # url -> url safe to store in a snapshot: an https password/token never lands in a listing
+  # Only http(s) userinfo that carries a secret is removed: "user:password@", or a bare token as the user name (ghp_..., a
+  # GitLab glpat-..., or any 32+ character user). ssh://git@host/... and scp-style git@host:... are kept intact (the user
+  # name is part of the address, not a secret).
+  local u=$1 ui
+  case $u in
+    http://*@*|https://*@*)
+      ui=${u#*://}; ui=${ui%%/*}
+      case $ui in
+        *@*) ui=${ui%@*} ;;
+        *) printf '%s\n' "$u"; return 0 ;;   # the @ is in the path, not userinfo
+      esac
+      case $ui in
+        *:*|gh[pousr]_*|github_pat_*|glpat-*|????????????????????????????????*) sed -E 's#^(https?://)[^/]*@#\1#' <<<"$u" ;;
+        *) printf '%s\n' "$u" ;;
+      esac ;;
+    *) printf '%s\n' "$u" ;;
+  esac
+}
+
+git_clone_url() { # recorded url -> url to clone from on a fresh machine. That machine has the GitHub token (gh credential
+  # helper) but no GitHub-authorized SSH key yet, so GitHub ssh remotes are cloned over https (as install/92-repos.sh does).
+  # Backups made before the userinfo fix stored ssh://github.com/... (git@ stripped): those are rewritten too.
+  case $1 in
+    git@github.com:*)        printf 'https://github.com/%s\n' "${1#git@github.com:}" ;;
+    ssh://git@github.com/*)  printf 'https://github.com/%s\n' "${1#ssh://git@github.com/}" ;;
+    ssh://github.com/*)      printf 'https://github.com/%s\n' "${1#ssh://github.com/}" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+git_url_ok() { # url -> 0 when it is a network URL we are willing to clone from (no local paths, no ext::/file://)
+  case $1 in https://*|http://*|ssh://*|git://*|[A-Za-z0-9._-]*@[A-Za-z0-9._-]*:*) return 0 ;; esac
+  return 1
+}
+
+git_repo_safe() { # repo -> prints the validated remote and returns 0 when the .git can be dropped from the backup, i.e.
+  # everything is recoverable from that ONE remote (origin, else the first; the one `bak adopt works` clones from).
+  # Keeps .git (returns 1) when ANY of: no remote / odd remote name / not a network URL / no fetched refs of that remote;
+  # a stash; linked worktrees or submodule gitdirs; repo-local user.* config (identity is not in a clone); a branch ahead of
+  # its upstream or whose upstream is [gone]; a commit reachable from any branch, tag or HEAD that is not on that remote's
+  # tracking refs (--remotes=<it> only: a commit that exists only on a second remote, e.g. a local-path one, is not
+  # recoverable from the clone). Read-only and offline (uses the last fetch); any git error keeps .git.
+  local r=$1 rem vr url out
+  rem=$(git_ro -C "$r" remote 2>/dev/null) || return 1
+  [ -n "$rem" ] || return 1
+  vr=$(grep -x origin <<<"$rem" || head -n1 <<<"$rem")
+  case $vr in ''|-*|*[!A-Za-z0-9._-]*) return 1 ;; esac   # also keeps glob characters out of --remotes=
+  url=$(git_ro -C "$r" remote get-url "$vr" 2>/dev/null) || return 1
+  git_url_ok "$url" || return 1
+  out=$(git_ro -C "$r" for-each-ref --count=1 "refs/remotes/$vr" 2>/dev/null) || return 1
+  [ -n "$out" ] || return 1
+  [ -z "$(git_ro -C "$r" rev-parse -q --verify refs/stash 2>/dev/null || true)" ] || return 1
+  [ -z "$(find "$r/.git/worktrees" "$r/.git/modules" -mindepth 1 -maxdepth 1 2>/dev/null | head -n1)" ] || return 1
+  [ -z "$(git_ro -C "$r" config --local --get-regexp '^user\.' 2>/dev/null || true)" ] || return 1
+  out=$(git_ro -C "$r" for-each-ref --format='%(upstream:track)' refs/heads 2>/dev/null) || return 1
+  case $out in *ahead*|*gone*) return 1 ;; esac
+  out=$(git_ro -C "$r" rev-list -n1 --branches HEAD --not --remotes="$vr" 2>/dev/null) || return 1
+  [ -z "$out" ] || return 1
+  git_tags_safe "$r" "$vr" || return 1
+  printf '%s\n' "$vr"
+}
+
+git_tags_safe() { # repo validated-remote -> 0 when every local tag is recoverable: its commits are on <vr>'s tracking refs,
+  # or ANOTHER network remote has the same tag at the same object (checked live with `git ls-remote`, bounded by
+  # BAK_GIT_LSREMOTE_TIMEOUT, 20 s). Upstream tags of a fork (e.g. hermes-agent: tags only on NousResearch) are therefore
+  # safe; `bak adopt` re-adds the other remotes and fetches their tags. Offline / any error -> 1 (keep .git).
+  local r=$1 vr=$2 t obj rem url ls
+  local -a bad=()
+  while IFS=' ' read -r obj t; do
+    [ -n "$t" ] || continue
+    [ -z "$(git_ro -C "$r" rev-list -n1 "refs/tags/$t" --not --remotes="$vr" 2>/dev/null || echo x)" ] && continue
+    bad+=("$obj $t")
+  done < <(git_ro -C "$r" for-each-ref --format='%(objectname) %(refname:strip=2)' refs/tags 2>/dev/null || echo "x x")
+  [ "${#bad[@]}" -gt 0 ] || return 0
+  local -A remote_tags=()
+  while IFS= read -r rem; do
+    [ -n "$rem" ] && [ "$rem" != "$vr" ] || continue
+    case $rem in -*|*[!A-Za-z0-9._-]*) continue ;; esac
+    url=$(git_ro -C "$r" remote get-url "$rem" 2>/dev/null) || continue
+    git_url_ok "$url" || continue
+    ls=$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' timeout -k 5 "${BAK_GIT_LSREMOTE_TIMEOUT:-20}" \
+         git -C "$r" -c protocol.ext.allow=never -c protocol.file.allow=never ls-remote --tags -- "$rem" 2>/dev/null) || continue
+    while IFS=$'\t' read -r obj t; do remote_tags["$obj ${t#refs/tags/}"]=1; done <<<"$ls"
+  done < <(git_ro -C "$r" remote 2>/dev/null || true)
+  for t in "${bad[@]}"; do [ -n "${remote_tags[$t]:-}" ] || return 1; done
+  return 0
+}
+
+works_git_prepare() { # root... -> writes <state>/git-excludes.txt and <state>/git-remotes.tsv; prints a one-line summary
+  # git-excludes.txt: one anchored "<repo>/.git" restic pattern per fully pushed repo (see git_repo_safe); every other repo
+  # keeps its .git. git-remotes.tsv (path, remote, url, branch, HEAD sha; https secrets stripped) goes into the works snapshot
+  # so `bak adopt works` can clone the dropped histories back. A repo's exclude line is written only after its tsv rows were
+  # written and its FIRST row (the one adopt clones from) is the validated remote. Any write error returns 1 (caller keeps
+  # every .git). Called in an `if`, so errexit is off here: every write is checked explicitly.
+  local ex=$STATE_DIR/git-excludes.txt tsv=$STATE_DIR/git-remotes.tsv gitdir r name url br sha vr first n=0 x=0
+  _wgp_fail() { warn "works: cannot write ${1/#$HOME/~}; keeping every .git"; rm -f "$ex.new" "$tsv.new"; return 1; }
+  : >"$ex.new" || { _wgp_fail "$ex.new"; return 1; }
+  printf '# path\tremote\turl\tbranch\thead\n' >"$tsv.new" || { _wgp_fail "$tsv.new"; return 1; }
+  while IFS= read -r -d '' gitdir; do
+    r=${gitdir%/.git}; n=$((n + 1))
+    br=$(git_ro -C "$r" symbolic-ref -q --short HEAD 2>/dev/null || true)
+    sha=$(git_ro -C "$r" rev-parse -q --verify HEAD 2>/dev/null || true)
+    vr=; first=
+    # restic expands $VARS and globs in exclude files: a path that needs quoting simply keeps its .git
+    case $r in *[][*?\\\$]*|*[[:space:]]|[[:space:]]*) ;; *) vr=$(git_repo_safe "$r") || vr= ;; esac
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      url=$(git_url_clean "$(git_ro -C "$r" remote get-url "$name" 2>/dev/null || true)")
+      case $r$name$url$br in *$'\t'*|*$'\n'*) continue ;; esac
+      printf '%s\t%s\t%s\t%s\t%s\n' "$r" "$name" "$url" "$br" "$sha" >>"$tsv.new" || { _wgp_fail "$tsv.new"; return 1; }
+      [ -n "$first" ] || first=$name
+    done < <(rems=$(git_ro -C "$r" remote 2>/dev/null || true); grep -x origin <<<"$rems" || true; grep -vx origin <<<"$rems" || true)
+    if [ -n "$vr" ] && [ "$first" = "$vr" ]; then
+      printf '%s/.git\n' "$r" >>"$ex.new" || { _wgp_fail "$ex.new"; return 1; }
+      x=$((x + 1))
+    fi
+  done < <(git_repo_dirs "$@")
+  # tsv first: an exclude list must never be newer than the remotes list that makes it recoverable
+  mv -f "$tsv.new" "$tsv" || { _wgp_fail "$tsv"; return 1; }
+  mv -f "$ex.new" "$ex" || { _wgp_fail "$ex"; return 1; }
+  say "works: $n git repos, .git dropped for $x fully pushed (list: $ex), kept for $((n - x))"
 }
 
 git_scan_cached() { # max_age_sec timeout_sec -> path of the TSV cache ("" when unavailable); rescans with a hard timeout when stale
@@ -1206,7 +1451,7 @@ keep_for() { # tag -> restic --keep-* args
   if [ -n "${!v:-}" ]; then printf '%s\n' "${!v}"; return 0; fi
   case $1 in
     tabs)      echo "--keep-hourly 24 --keep-daily 7" ;;
-    browsers)  echo "--keep-daily 7 --keep-weekly 4 --keep-monthly 3" ;;
+    browsers)  echo "--keep-daily 3 --keep-weekly 2" ;;   # a profile is only useful as the newest copy
     learnings) echo "--keep-hourly 24 --keep-daily 14 --keep-weekly 8 --keep-monthly 12" ;;
     works)     echo "--keep-daily 14 --keep-weekly 8 --keep-monthly 12" ;;
     history)   echo "--keep-daily 14 --keep-weekly 8 --keep-monthly 12" ;;
@@ -1267,7 +1512,8 @@ due() { # stamp-file days -> 0 when the stamp is missing or older than <days>
 REMOTE_BUDGET=${BAK_REMOTE_BUDGET:-6442450944}   # 6 GiB: well inside R2's 10 GB free Standard tier
 
 remote_size_refresh() { # cache the remote repo's stored size (index-only read, no data packs) and alert over budget
-  command -v python3 >/dev/null 2>&1 || return 0
+  # -> 0 ok, 1 measuring failed, 2 python3 missing (warned: the R2 size and the budget alert go stale)
+  command -v python3 >/dev/null 2>&1 || { warn "R2 size not refreshed: python3 is not installed (budget alert inactive)"; return 2; }
   local bytes
   bytes=$(use_remote; restic stats --no-lock --mode raw-data --json $(lim_args) 2>/dev/null |
     python3 -c 'import json,sys; print(int(json.load(sys.stdin).get("total_size",0)))') || return 1
@@ -1296,10 +1542,11 @@ cmd_maintenance() {
       say "== remote: forget (no prune), check structure"
       (cmd_forget --remote) || rc=$?
       (cmd_check --remote) || rc=$?
-      if due last-remote-prune.ts "${BAK_REMOTE_PRUNE_DAYS:-7}"; then
-        # weekly: packs younger than the IA transition (90 d) are still Standard, so churn is freed before it goes cold
+      if due last-remote-prune.ts "${BAK_REMOTE_PRUNE_DAYS:-1}"; then
+        # daily, tolerating 2% unused space: with --max-unused 0 every partly-used pack would be repacked each day, and old
+        # packs are Infrequent Access (retrieval fee + 30-day minimum on the rewrite). Fully unused packs are still deleted.
         say "== remote: prune (bounded repack so cold packs are not rewritten needlessly)"
-        if (use_remote; restic prune --retry-lock 30m --max-unused "${BAK_REMOTE_MAX_UNUSED:-10%}" --max-repack-size "${BAK_REMOTE_MAX_REPACK:-1G}" $(lim_args)); then
+        if (use_remote; restic prune --retry-lock 30m --max-unused "${BAK_REMOTE_MAX_UNUSED:-2%}" --max-repack-size "${BAK_REMOTE_MAX_REPACK:-2G}" $(lim_args)); then
           now >"$STATE_DIR/last-remote-prune.ts"
         else rc=1; fi
       fi
@@ -1358,6 +1605,9 @@ adopt_status_line() { # tag
       if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then st="interrupted (re-run: bak adopt $1 --background)"; fi ;;
   esac
   say "  restore $1: $st  (log: $STATE_DIR/adopt-$1.log)"
+  local gfl gd; gfl=$(sed -n 's/^git_failed=//p' "$f"); gd=$(sed -n 's/^git_deferred_count=//p' "$f")
+  [ -z "$gfl" ] || say "    without .git (clone failed): ${gfl//,/ }"
+  [ -z "$gd" ] || say "    .git deferred: $gd repo(s) (bak adopt-git)"
 }
 
 cmd_status() {
@@ -1375,7 +1625,7 @@ cmd_status() {
         continue
       fi
       ep=${info%%$'\t'*}; id=${info#*$'\t'}; age=$(( $(now) - ep ))
-      n=$(unpushed_ids "$tag" | wc -l)
+      local u; if u=$(unpushed_ids "$tag" 2>/dev/null); then n=$(grep -c . <<<"$u" || true); else n=unknown; fi
       if [ "$age" -gt "$lim" ]; then say "  $tag: $id, $(ago "$ep") ago  STALE (limit $((lim/3600))h); not yet pushed: $n"; stale=1
       else say "  $tag: $id, $(ago "$ep") ago  ok; not yet pushed: $n"; fi
     done
@@ -1393,7 +1643,7 @@ cmd_status() {
       if [ "$rs_b" -gt "$REMOTE_BUDGET" ]; then say "  stored: $(human_bytes "$rs_b") (measured $(ago "$rs_t") ago)  OVER BUDGET $(human_bytes "$REMOTE_BUDGET")"
       else say "  stored: $(human_bytes "$rs_b") (measured $(ago "$rs_t") ago), budget $(human_bytes "$REMOTE_BUDGET")"; fi
     fi
-    local unp; unp=$(unpushed_ids | wc -l)
+    local unp uids; if uids=$(unpushed_ids); then unp=$(grep -c . <<<"$uids" || true); else unp=0; say "  not yet pushed: unknown (local snapshot listing failed)"; fi
     if [ "$unp" -gt 0 ]; then
       local base; base=${lp:-$(stamp push-first-attempt.ts)}
       if [ -n "$base" ] && [ $(( $(now) - base )) -ge $((PUSH_ALERT_HOURS * 3600)) ]; then say "  ALERT: $unp snapshot(s) unpushed for over ${PUSH_ALERT_HOURS}h"; stale=1; fi
@@ -1495,6 +1745,182 @@ adopt_tabs() { # $1 = restored copy of the old home: put the saved Sessions dirs
   done < <(find "$stage" -maxdepth 4 -type d \( -name Sessions -o -name sessionstore-backups \) -print0)
 }
 
+git_clone_one() { # dest remote-name url branch sha -> 0 when dest/.git was cloned and set up. The ONE clone code path,
+  # shared by `bak adopt works` and `bak adopt-git`. The restored working tree wins: only .git comes from the clone, the
+  # index is reset to the recorded commit and files absent from the backup (excluded build output that is tracked) are
+  # checked out. Never prompts (GIT_TERMINAL_PROMPT=0, ssh BatchMode) and is bounded by BAK_ADOPT_CLONE_TIMEOUT (600 s).
+  # Prints the reason for a failure on stderr.
+  local dest=$1 name=$2 url=$3 br=$4 sha=$5 curl tmpc ref d=${1/#$HOME/~}
+  git_url_ok "$url" || { warn "works git: $d: unsupported remote url, skipped"; return 1; }
+  curl=$(git_clone_url "$url")
+  case $name in ''|-*|*[!A-Za-z0-9._-]*) name=origin ;; esac
+  mkdir -p "$(dirname "$dest")" || { warn "works git: cannot create $(dirname "$dest")"; return 1; }
+  tmpc=$(mktemp -d "$(dirname "$dest")/.bak-clone.XXXXXX") || { warn "works git: no temp dir next to $d"; return 1; }
+  if ! GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' timeout -k 10 "${BAK_ADOPT_CLONE_TIMEOUT:-600}" \
+       git -c protocol.ext.allow=never -c protocol.file.allow=never clone -q --no-checkout --origin "$name" -- "$curl" "$tmpc/r" 2>"$tmpc/err"; then
+    warn "works git: clone of $d failed ($(tail -n1 "$tmpc/err" 2>/dev/null | cut -c1-120)); working tree kept without .git"
+    rm -rf "$tmpc"; return 1
+  fi
+  # the recorded commit when the remote has it, else the recorded branch on the remote, else the remote's default
+  ref=
+  if [ -n "$sha" ] && git -C "$tmpc/r" cat-file -e "$sha^{commit}" 2>/dev/null; then ref=$sha
+  elif [ -n "$br" ] && git -C "$tmpc/r" rev-parse -q --verify "refs/remotes/$name/$br" >/dev/null; then ref=refs/remotes/$name/$br
+  else ref=HEAD; fi
+  mkdir -p "$dest"
+  if [ -e "$dest/.git" ] || ! mv "$tmpc/r/.git" "$dest/.git"; then
+    warn "works git: could not move the clone into $d"; rm -rf "$tmpc"; return 1
+  fi
+  rm -rf "$tmpc"
+  sha=$(git -C "$dest" rev-parse "$ref^{commit}" 2>/dev/null || true)
+  if [ -n "$br" ] && [ -n "$sha" ]; then
+    git -C "$dest" update-ref "refs/heads/$br" "$sha" && git -C "$dest" symbolic-ref HEAD "refs/heads/$br" &&
+      { git -C "$dest" rev-parse -q --verify "refs/remotes/$name/$br" >/dev/null && git -C "$dest" branch -q -u "$name/$br" "$br" || true; } ||
+      warn "works git: $d: could not set branch $br"
+  elif [ -n "$sha" ]; then
+    git -C "$dest" update-ref --no-deref HEAD "$sha" || warn "works git: $d: could not set HEAD"
+  fi
+  # index := HEAD, working tree untouched (restored files win); then bring back tracked files the backup left out
+  if git -C "$dest" reset -q 2>/dev/null; then
+    git -C "$dest" ls-files -d -z | (cd "$dest" && xargs -0 -r git checkout -q --) 2>/dev/null ||
+      warn "works git: $d: some tracked files could not be checked out"
+    git_add_extra_remotes "$dest"
+    say "works git: re-cloned .git of $d ($name ${br:-detached})"
+    return 0
+  fi
+  warn "works git: $d: index reset failed (run: git -C $dest reset)"
+  return 1
+}
+
+git_add_extra_remotes() { # dest -> re-adds the other recorded remotes (adopt-git-extra-remotes.tsv) and fetches their tags.
+  # Best effort: a failure warns (the tags git_tags_safe vouched for live on that remote) and never fails the clone.
+  local dest=$1 xd name url xtra=$STATE_DIR/adopt-git-extra-remotes.tsv
+  [ -f "$xtra" ] || return 0
+  while IFS=$'\t' read -r xd name url; do
+    [ "$xd" = "$dest" ] || continue
+    case $name in ''|-*|*[!A-Za-z0-9._-]*) continue ;; esac
+    git_url_ok "$url" || continue
+    git -C "$dest" remote get-url "$name" >/dev/null 2>&1 || git -C "$dest" remote add "$name" "$(git_clone_url "$url")" || continue
+    GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' timeout -k 10 "${BAK_ADOPT_CLONE_TIMEOUT:-600}" \
+      git -C "$dest" -c protocol.ext.allow=never -c protocol.file.allow=never fetch -q --tags "$name" </dev/null 2>/dev/null ||
+      warn "works git: ${dest/#$HOME/~}: fetching tags from $name failed (later: git -C ${dest/#$HOME/~} fetch --tags $name)"
+  done <"$xtra"
+  return 0
+}
+
+git_defer_match() { # dest -> 0 when dest (relative to $HOME) matches a BAK_ADOPT_GIT_DEFER glob
+  local rel=${1#"$HOME"/} g
+  local -a globs=(); read -ra globs <<<"${BAK_ADOPT_GIT_DEFER:-}"   # read -a: no pathname expansion of the globs
+  for g in "${globs[@]}"; do
+    g=${g#./}; g=${g#"~/"}
+    # shellcheck disable=SC2254
+    case $rel in $g) return 0 ;; esac
+  done
+  return 1
+}
+
+git_clone_rows() { # rows-tsv failed-out-tsv -> clones every row whose dest has no .git yet. Rows: dest name url branch sha.
+  # Prints "<ok> <attempted>" on stdout's last line; failed rows go to failed-out-tsv. Returns 1 when any clone failed.
+  local rows=$1 failed=$2 dest name url br sha n=0 ok=0
+  : >"$failed.new" || { warn "works git: cannot write $failed.new"; return 1; }
+  while IFS=$'\t' read -r dest name url br sha; do
+    case $dest in /*) ;; *) continue ;; esac
+    [ -e "$dest/.git" ] && continue
+    n=$((n + 1))
+    if git_clone_one "$dest" "$name" "$url" "$br" "$sha" </dev/null; then ok=$((ok + 1))
+    else printf '%s\t%s\t%s\t%s\t%s\n' "$dest" "$name" "$url" "$br" "$sha" >>"$failed.new" || warn "works git: cannot record the failure of $dest"; fi
+  done <"$rows"
+  mv -f "$failed.new" "$failed" || warn "works git: cannot write $failed"
+  printf '%s %s\n' "$ok" "$n"
+  [ "$ok" -eq "$n" ]
+}
+
+git_failed_summary() { # failed-tsv -> prints the failed paths (one per line, ~-relative) and returns 0 when there are any
+  [ -s "$1" ] || return 1
+  local dest _r; while IFS=$'\t' read -r dest _r; do printf '  %s\n' "${dest/#$HOME/~}"; done <"$1"
+}
+
+adopt_works_git() { # restored-old-home old-home-path: re-clone the .git of repos the works set dropped (git-remotes.tsv).
+  # Runs after the merge: the restored working tree is already in place and wins. A repo that already has .git (cloned by
+  # install/repos.tsv) is left alone. Repos matching BAK_ADOPT_GIT_DEFER are recorded in <state>/adopt-git-deferred.tsv
+  # (`bak adopt-git` clones them later). Every recorded repo goes to <state>/adopt-git-remotes.tsv (`bak adopt-git --all`),
+  # failed clones to <state>/adopt-git-failed.tsv. Fail soft per repo; returns 1 when any clone failed.
+  local root=$1 old=$2 tsv r name url br sha dest nd=0
+  local rel_state=${STATE_DIR#"$HOME"/}
+  local all=$STATE_DIR/adopt-git-remotes.tsv def=$STATE_DIR/adopt-git-deferred.tsv failed=$STATE_DIR/adopt-git-failed.tsv
+  rm -f "$failed"   # this run's result only (the adopt status file reports it)
+  for tsv in "$root/$rel_state/git-remotes.tsv" "$root/.local/state/bak/git-remotes.tsv"; do [ -f "$tsv" ] && break; done
+  [ -f "$tsv" ] || { say "works git: no git-remotes.tsv in this snapshot (older backup: .git was always included)"; return 0; }
+  command -v git >/dev/null 2>&1 || { warn "works git: git not installed; dropped .git dirs not re-cloned (later: bak adopt-git --all)"; }
+  local -A seen=()
+  local xtra=$STATE_DIR/adopt-git-extra-remotes.tsv
+  : >"$xtra.new" || warn "works git: cannot write $xtra.new"
+  : >"$all.new" && : >"$def.new" || { warn "works git: cannot write the adopt-git lists in $STATE_DIR"; return 1; }
+  local -a todo=()
+  while IFS=$'\t' read -r r name url br sha; do
+    case $r in ''|'#'*) continue ;; esac
+    if [ -n "${seen[$r]:-}" ]; then   # not the first line: an extra remote (e.g. upstream), re-added after the clone
+      case $r in "$old"/*) printf '%s\t%s\t%s\n' "$HOME${r#"$old"}" "$name" "$url" >>"$xtra.new" || warn "works git: cannot write $xtra.new" ;; esac
+      continue
+    fi
+    seen[$r]=1   # first line per repo = origin when it exists
+    case $r in "$old"/*) ;; *) warn "works git: $r is outside the old home, skipped"; continue ;; esac
+    case $r in */../*|*/..|*/./*) warn "works git: odd path $r, skipped"; continue ;; esac
+    dest=$HOME${r#"$old"}
+    printf '%s\t%s\t%s\t%s\t%s\n' "$dest" "$name" "$url" "$br" "$sha" >>"$all.new" || { warn "works git: cannot write $all.new"; return 1; }
+    [ -e "$dest/.git" ] && continue
+    if git_defer_match "$dest"; then
+      printf '%s\t%s\t%s\t%s\t%s\n' "$dest" "$name" "$url" "$br" "$sha" >>"$def.new" || { warn "works git: cannot write $def.new"; return 1; }
+      nd=$((nd + 1)); continue
+    fi
+    todo+=("$dest"$'\t'"$name"$'\t'"$url"$'\t'"$br"$'\t'"$sha")
+  done <"$tsv"
+  mv -f "$xtra.new" "$xtra" 2>/dev/null || warn "works git: cannot write $xtra"
+  mv -f "$all.new" "$all" && mv -f "$def.new" "$def" || { warn "works git: cannot write the adopt-git lists in $STATE_DIR"; return 1; }
+  [ "$nd" -eq 0 ] || say "works git: $nd repo(s) deferred by BAK_ADOPT_GIT_DEFER (list: $def; clone later: bak adopt-git)"
+  command -v git >/dev/null 2>&1 || return 1
+  local rows=$STATE_DIR/adopt-git-todo.tsv res rc=0
+  { [ "${#todo[@]}" -eq 0 ] || printf '%s\n' "${todo[@]}"; } >"$rows" || { warn "works git: cannot write $rows"; return 1; }
+  res=$(git_clone_rows "$rows" "$failed") || rc=1
+  rm -f "$rows"
+  res=$(tail -n1 <<<"$res")
+  say "works git: ${res%% *} of ${res##* } dropped .git dir(s) re-cloned$([ "$nd" -eq 0 ] || printf ', %s deferred' "$nd")"
+  if git_failed_summary "$failed" >/dev/null; then
+    warn "works git: these repos have no .git (clone failed; retry: bak adopt-git --all):"
+    git_failed_summary "$failed" >&2
+    rc=1
+  fi
+  return "$rc"
+}
+
+cmd_adopt_git() { # [--all]: clone the deferred repos (or every recorded repo still missing .git); idempotent
+  local mode=deferred a src res rc=0
+  for a in "$@"; do case $a in --all) mode=all ;; *) die "adopt-git: unknown arg $a" ;; esac; done
+  command -v git >/dev/null 2>&1 || die "adopt-git: git not installed"
+  mkdir -p "$STATE_DIR"
+  if [ "$mode" = all ]; then src=$STATE_DIR/adopt-git-remotes.tsv; else src=$STATE_DIR/adopt-git-deferred.tsv; fi
+  [ -r "$src" ] || { say "adopt-git: nothing recorded ($src missing; run bak adopt works first)"; return 0; }
+  exec 7>"$STATE_DIR/lock-adopt-git"; flock -n 7 || { say "adopt-git: another adopt-git is running"; return 0; }
+  local failed=$STATE_DIR/adopt-git-failed.tsv
+  res=$(git_clone_rows "$src" "$failed") || rc=1
+  res=$(tail -n1 <<<"$res")
+  say "adopt-git: ${res%% *} of ${res##* } missing .git dir(s) cloned ($mode)"
+  if [ "$mode" = deferred ] && [ -r "$src" ]; then   # keep only the deferred repos that still have no .git
+    local dest rest
+    while IFS=$'\t' read -r dest rest; do [ -e "$dest/.git" ] || printf '%s\t%s\n' "$dest" "$rest"; done <"$src" >"$src.new" &&
+      mv -f "$src.new" "$src" || warn "adopt-git: cannot update $src"
+  fi
+  if git_failed_summary "$failed" >/dev/null; then
+    warn "adopt-git: still without .git (clone failed; retry: bak adopt-git --all):"; git_failed_summary "$failed" >&2; rc=1
+  fi
+  local st=$STATE_DIR/adopt-works.status   # refresh the git_* lines `bak status` shows
+  if [ -r "$st" ]; then
+    local nf; nf=$(adopt_git_status_lines works | sed -n 's/^git_failed_count=//p')
+    { grep -v '^git_' "$st" | sed "/^state=done/s/^state=.*/state=done${nf:+; works git: $nf .git clone(s) failed (retry: bak adopt-git --all)}/"
+      adopt_git_status_lines works; } >"$st.new" && mv -f "$st.new" "$st" || true
+  fi
+  return "$rc"
+}
+
 adopt_once() { # one restore+merge attempt; run in a subshell (die only ends the attempt)
   local tag=$1 tmp old marker c stg
   tmp=$(mktemp -d "$STATE_DIR/adopt.XXXXXX"); TMPDIRS+=("$tmp"); trap cleanup EXIT   # subshell: traps are not inherited
@@ -1532,6 +1958,7 @@ adopt_once() { # one restore+merge attempt; run in a subshell (die only ends the
     adopt_tabs "$tmp$old"
   else
     (cd "$tmp$old" && tar -cf - --exclude=./.local/state .) | (cd "$HOME" && tar -xf - --skip-old-files) || die "merge failed"
+    [ "$tag" != works ] || adopt_works_git "$tmp$old" "$old" || warn "works git: re-clone step failed (working trees are restored)"
   fi
   say "adopted $tag into $HOME (existing files kept)"
   # claude-mem is retired: older snapshots may still carry _staging/claude-mem; it is intentionally not restored.
@@ -1585,11 +2012,28 @@ cmd_adopt() {
       warn "adopt $tag attempt $attempt failed; retry in ${delay}s"
       sleep "$delay"; delay=$((delay * 2)); attempt=$((attempt + 1))
     done
-    write_status "$st" "state=done" "finished=$(now)" "log=$log"
+    write_status "$st" "state=done" "finished=$(now)" "log=$log" $(adopt_git_status_lines "$tag")
+    local gf; gf=$(adopt_git_status_lines "$tag" | sed -n 's/^git_failed_count=//p')
+    if [ -n "$gf" ]; then
+      write_status "$st" "state=done; works git: $gf .git clone(s) failed (retry: bak adopt-git --all)" "finished=$(now)" "log=$log" \
+        $(adopt_git_status_lines "$tag")
+    fi
     return 0
   fi
   adopt_once_fg() { ( set -e; adopt_once "$tag" ); }
-  adopt_once_fg
+  adopt_once_fg || return
+  # the restore itself worked; failed .git clones (listed above) still make the command fail
+  [ "$tag" != works ] || ! git_failed_summary "$STATE_DIR/adopt-git-failed.tsv" >/dev/null
+}
+
+adopt_git_status_lines() { # tag -> k=v lines (no spaces in values) for the adopt status file: failed / deferred .git clones
+  [ "$1" = works ] || return 0
+  local f=$STATE_DIR/adopt-git-failed.tsv d=$STATE_DIR/adopt-git-deferred.tsv paths
+  if [ -s "$f" ]; then
+    paths=$(cut -f1 "$f" | sed "s#^$HOME/#~/#" | tr -d ' ' | paste -sd, -)
+    printf 'git_failed_count=%s\ngit_failed=%s\n' "$(grep -c . "$f")" "$paths"
+  fi
+  [ ! -s "$d" ] || printf 'git_deferred_count=%s\n' "$(grep -c . "$d")"
 }
 
 drill_hindsight() { # restored-tree-root; prints findings, returns 1 on a failed check
@@ -1683,9 +2127,10 @@ What Infrequent Access means for you (Cloudflare R2 pricing, check current rates
   - Data stays instantly readable and restic keeps working; there is no "restore from archive" step.
   - 30-day minimum storage duration: deleting or overwriting an IA object early is billed for the remaining days.
   - Data retrieval is billed (about \$0.01/GB) and IA storage is OUTSIDE the free tier (the 10 GB free tier is Standard only).
-  - So avoid reading cold packs needlessly. bak therefore: runs remote 'forget' weekly but 'prune' only every
-    ${BAK_REMOTE_PRUNE_DAYS:-30} days with --max-unused ${BAK_REMOTE_MAX_UNUSED:-25%} --max-repack-size ${BAK_REMOTE_MAX_REPACK:-1G}
-    (prune reads+rewrites packs it repacks); remote 'check' is structure-only weekly, with a 5% data read monthly.
+  - So avoid reading cold packs needlessly. bak therefore: runs remote 'forget' daily and 'prune' every
+    ${BAK_REMOTE_PRUNE_DAYS:-1} day(s) with --max-unused ${BAK_REMOTE_MAX_UNUSED:-2%} --max-repack-size ${BAK_REMOTE_MAX_REPACK:-2G}
+    (prune reads+rewrites packs it repacks; packs younger than the IA transition are Standard, so that read is free);
+    remote 'check' is structure-only daily, with a 5% data read monthly.
     Restoring a whole snapshot from R2 reads every pack it needs: roughly (restored GB) x \$0.01.
     Local restores and local prune/check cost nothing, which is why the local repo is the primary read path.
 EOF
@@ -1735,6 +2180,7 @@ main() {
       [ "$up" -ge "$want" ] || sleep $((want - up)) ;;
     restore) cmd_restore "$@" ;;
     adopt) cmd_adopt "$@" ;;
+    adopt-git) cmd_adopt_git "$@" ;;
     drill) cmd_drill ;;
     r2-setup) cmd_r2_setup "$@" ;;
     help|-h|--help) awk 'NR>1 && /^#/ {print; next} NR>1 {exit}' "$0" ;;

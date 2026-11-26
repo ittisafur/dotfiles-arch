@@ -1,5 +1,5 @@
 [Unit]
-Description=bak: weekly forget/prune/check (per-tag retention, bounded remote prune)
+Description=bak: daily forget/prune/check (per-tag retention, bounded remote prune)
 
 [Service]
 Type=oneshot
