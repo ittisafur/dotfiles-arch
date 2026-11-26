@@ -1,38 +1,118 @@
-#!/bin/bash
+#!/usr/bin/env python3
 # Omarchy bar: bak sync status (local snapshots + push to R2). Reads state files only: no restic, no network.
-# Icon: syncing (a bak service is running), ok, stale (push or a snapshot is overdue), failed (a last run rc != 0).
-set -u
-S=${BAK_STATE_DIR:-$HOME/.local/state/bak}
-now=$(date +%s)
-age() { local t=${1:-}; [ -n "$t" ] || { printf 'never'; return; }; local s=$((now - t));
-  if [ "$s" -ge 172800 ]; then printf '%sd' $((s/86400)); elif [ "$s" -ge 7200 ]; then printf '%sh' $((s/3600)); elif [ "$s" -ge 120 ]; then printf '%sm' $((s/60)); else printf '%ss' "$s"; fi; }
-rd() { cat "$S/$1" 2>/dev/null || true; }
+# Icon/class: syncing (a bak job is really running), failed (a last run rc != 0), stale (push or a set overdue), ok.
+# The tooltip renders in the bar's monospace font (plain text), so columns are padded to line up.
+import json, os, subprocess, time
 
-active=$(systemctl --user list-units --state=active,activating --no-legend 'bak-*.service' 2>/dev/null | awk '{print $1}' | sed 's/\.service//' | tr '\n' ' ')
-tip=""; class=ok; icon="󰓦"; failed=0; stale=0
-for tag in learnings tabs browsers works media; do
-  ts=$(rd "last-$tag.ts"); rc=$(rd "last-$tag.rc")
-  case $tag in learnings|tabs) lim=10800 ;; works|media) lim=172800 ;; *) lim=1209600 ;; esac
-  mark=""
-  if [ -n "$rc" ] && [ "$rc" != 0 ]; then failed=1; mark=" FAILED(rc=$rc)"; fi
-  if [ -n "$ts" ] && [ $((now - ts)) -gt "$lim" ]; then stale=1; mark="$mark overdue"; fi
-  tip="$tip$tag: $(age "$ts") ago$mark\n"
-done
-lp=$(rd last-push.ts)
-tip="${tip}pushed to R2: $(age "$lp") ago\n"
-[ -n "$lp" ] && [ $((now - lp)) -gt 7200 ] && stale=1
-# R2 size from bak's cache: <state>/remote-size "ts bytes objects list|restic", <state>/cf-size "sample_epoch bytes objects fetched"
-gb() { awk -v b="$1" 'BEGIN { printf "%.2f GB", b / 1e9 }'; }
-read -r rt rb _ rsrc <"$S/remote-size" 2>/dev/null || true
-case ${rt:-x}${rb:-x} in *[!0-9]*) ;; *)
-  r2="R2: $(gb "$rb")"; [ "${rsrc:-}" = list ] && r2="$r2 live"; r2="$r2 ($(age "$rt"))"
-  read -r ct cb _ _ <"$S/cf-size" 2>/dev/null || true
-  case ${ct:-x}${cb:-x} in *[!0-9]*) ;; *) r2="$r2 · dashboard $(gb "$cb") sampled $(date -d "@$ct" +%H:%M)" ;; esac
-  tip="${tip}${r2}\n" ;;
-esac
-if [ -n "$active" ]; then class=syncing; icon="󰓦"; tip="${tip}running: $active\n"
-elif [ "$failed" = 1 ]; then class=failed; icon="󰀦"
-elif [ "$stale" = 1 ]; then class=stale; icon="󰓧"
-fi
-tip="${tip}Left: sync now   Right: bak status"
-printf '{"text":"%s","tooltip":"%s","class":"%s"}\n' "$icon" "$tip" "$class"
+S = os.environ.get("BAK_STATE_DIR", os.path.expanduser("~/.local/state/bak"))
+now = int(time.time())
+# set -> overdue after (seconds)
+SETS = [("learnings", 3 * 3600), ("tabs", 3 * 3600), ("history", 36 * 3600),
+        ("browsers", 14 * 86400), ("works", 48 * 3600), ("media", 48 * 3600)]
+
+
+def rd(name):
+    try:
+        with open(os.path.join(S, name)) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def num(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def ago(ts):
+    if ts is None:
+        return "never"
+    s = max(0, now - ts)
+    if s >= 172800: return f"{s // 86400}d"
+    if s >= 7200: return f"{s // 3600}h"
+    if s >= 60: return f"{s // 60}m"
+    return f"{s}s"
+
+
+def size(b):  # decimal units, like the Cloudflare dashboard
+    if b is None: return "–"
+    for unit, d in (("GB", 1e9), ("MB", 1e6), ("kB", 1e3)):
+        if b >= d: return f"{b / d:.2f} {unit}" if unit == "GB" else f"{b / d:.0f} {unit}"
+    return f"{b} B"
+
+
+def running_jobs():
+    # Only jobs doing work now. bak-shutdown-push is RemainAfterExit (active until logout): never "running".
+    try:
+        out = subprocess.run(["systemctl", "--user", "list-units", "--no-legend", "--plain", "bak-*.service"],
+                             capture_output=True, text=True, timeout=3).stdout
+    except Exception:
+        return []
+    jobs = []
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) >= 4 and f[3] in ("running", "start", "start-pre", "start-post") and "shutdown-push" not in f[0]:
+            jobs.append(f[0].removesuffix(".service").removeprefix("bak-"))
+    return jobs
+
+
+try:
+    tag_sizes = json.loads(rd("tag-sizes.json") or "{}")
+except ValueError:
+    tag_sizes = {}
+
+failed = stale = False
+rows = []
+for tag, lim in SETS:
+    ts, rc = num(rd(f"last-{tag}.ts")), rd(f"last-{tag}.rc")
+    if rc and rc != "0":
+        mark, note, failed = "✗", f"failed (rc {rc})", True
+    elif ts is None:
+        mark, note = "·", "no snapshot yet"
+    elif now - ts > lim:
+        mark, note, stale = "!", "overdue", True
+    else:
+        mark, note = "✓", ""
+    sb = (tag_sizes.get(tag) or {}).get("sizeBytes")
+    rows.append(f" {mark} {tag:<10}{ago(ts):>4} ago {size(sb):>9}  {note}".rstrip())
+
+lp = num(rd("last-push.ts"))
+if lp is None or now - lp > 7200:
+    stale = True
+
+jobs = running_jobs()
+if jobs:
+    cls, icon, head = "syncing", "󰓦", "syncing: " + ", ".join(jobs)
+elif failed:
+    cls, icon, head = "failed", "󰀦", "a backup failed"
+elif stale:
+    cls, icon, head = "stale", "󰓧", "something is overdue"
+else:
+    cls, icon, head = "ok", "󰓦", "all synced"
+
+W = 42
+rule = " " + "─" * (W - 1)
+lines = [f" bak sync{head:>{W - 9}}", rule, f"   {'set':<10}{'last run':>8}{'size':>10}"] + rows + [rule]
+
+# R2: <state>/remote-size "ts bytes objects list|restic"; <state>/cf-size "sample_epoch bytes objects fetched"
+r = rd("remote-size").split()
+rt, rb = (num(r[0]), num(r[1])) if len(r) >= 2 else (None, None)
+budget = num(os.environ.get("BAK_REMOTE_BUDGET")) or 6442450944
+if rb is not None:
+    pct = min(100, round(rb * 100 / budget))
+    bar = "█" * (pct // 10) + "░" * (10 - pct // 10)
+    live = "live" if len(r) >= 4 and r[3] == "list" else "est."
+    lines.append(f" R2 {size(rb):>11} {live}   {bar} {pct:>3}%")
+    lines.append(f"    budget {size(budget)} · pushed {ago(lp)} · measured {ago(rt)}")
+    c = rd("cf-size").split()
+    ct, cb = (num(c[0]), num(c[1])) if len(c) >= 2 else (None, None)
+    if cb is not None and abs(cb - rb) > max(0.05 * rb, 50e6):
+        lines.append(f"    CF dashboard {size(cb)}, sampled {time.strftime('%H:%M', time.localtime(ct))}"
+                     + (" (stale)" if ct and rt and ct < rt else ""))
+else:
+    lines.append(f" R2  pushed {ago(lp)} ago (size not measured yet)")
+lines += [rule, f" {'click: sync now':<20}{'right-click: details':>{W - 21}}"]
+
+print(json.dumps({"text": icon, "tooltip": "\n".join(lines), "class": cls}, ensure_ascii=False))
