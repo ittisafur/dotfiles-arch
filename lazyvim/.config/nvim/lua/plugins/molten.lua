@@ -190,6 +190,26 @@ local function toggle_virt_text()
   )
 end
 
+--- jupytext.nvim writes a real `<name>.py` sidecar next to the notebook and only deletes
+--- it on a clean BufUnload, and only if it did not exist before. If nvim is killed the
+--- sidecar leaks and becomes "sticky" (never deleted again, and loaded instead of the
+--- notebook). Remove sidecars that jupytext generated and git does not track.
+local function drop_sidecar(ipynb)
+  local py = vim.fn.fnamemodify(ipynb, ":p:r") .. ".py"
+  if vim.fn.filereadable(py) ~= 1 then
+    return
+  end
+  local head = table.concat(vim.fn.readfile(py, "", 15), "\n")
+  if not head:find("format_name: percent", 1, true) or not head:find("jupytext", 1, true) then
+    return
+  end
+  vim.fn.system({ "git", "-C", vim.fn.fnamemodify(py, ":h"), "ls-files", "--error-unmatch", py })
+  if vim.v.shell_error == 0 then
+    return -- tracked: an intentional jupytext pair
+  end
+  vim.fn.delete(py)
+end
+
 local function ensure_notebook_json(path)
   if vim.fn.filereadable(path) ~= 1 then
     return
@@ -269,6 +289,28 @@ return {
         group = vim.api.nvim_create_augroup("jupytext-guard", { clear = true }),
         callback = function(ev)
           ensure_notebook_json(ev.match)
+          -- Runs before jupytext.nvim's own BufReadCmd, so a stale sidecar is regenerated.
+          drop_sidecar(ev.match)
+        end,
+      })
+
+      -- Safety net for exits where jupytext.nvim's BufUnload cleanup is missed.
+      vim.api.nvim_create_autocmd({ "VimLeavePre", "BufDelete" }, {
+        group = vim.api.nvim_create_augroup("jupytext-sidecar-cleanup", { clear = true }),
+        callback = function(ev)
+          if ev.event == "BufDelete" then
+            local name = vim.api.nvim_buf_get_name(ev.buf)
+            if vim.endswith(name, ".ipynb") then
+              drop_sidecar(name)
+            end
+            return
+          end
+          for _, b in ipairs(vim.api.nvim_list_bufs()) do
+            local name = vim.api.nvim_buf_get_name(b)
+            if vim.endswith(name, ".ipynb") then
+              drop_sidecar(name)
+            end
+          end
         end,
       })
 
