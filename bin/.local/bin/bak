@@ -32,6 +32,13 @@
 #                                     recorded repo that still has no .git (e.g. failed clones). Same clone code; idempotent
 #   bak drill                         restore learnings to a scratch dir and verify it
 #   bak r2-setup [--apply]            Cloudflare bucket + 90-day Infrequent Access rule (dry-run by default)
+#   bak r2-size                       read-only: LIVE size of the R2 bucket (S3 ListObjectsV2 of the whole bucket named in the
+#                                     restic repository URL, via the aws CLI and the R2 keys) + unfinished multipart uploads,
+#                                     and Cloudflare's last sampled storage metric (GraphQL r2StorageAdaptiveGroups; this is what
+#                                     the dashboard shows, it lags and can predate a prune). Writes <state>/remote-size
+#                                     ("ts bytes objects list|restic") and <state>/cf-size ("sample_epoch bytes objects fetched_epoch").
+#                                     Sizes in GB (decimal, like Cloudflare) and GiB. The Cloudflare part is best effort
+#                                     (~/.tokens/.cf_account_id + .cf_account_token; missing/offline = one warn line).
 #
 # Tags: learnings (hourly) = every .notes dir, claude-mem (SQLite-safe copy), ~/.claude memory/plans, agent-skills,
 #                            Hindsight agent-memory DB (pg_dump + scratch-restore check + redacted JSONL export) and the mem0
@@ -1384,7 +1391,7 @@ status_json() {
     done < <(sort -t$'\t' -k3,3nr "$gs")
   fi
   if [ -r "$STATE_DIR/remote-size" ]; then
-    read -r rt rb <"$STATE_DIR/remote-size" || true
+    read -r rt rb _ <"$STATE_DIR/remote-size" || true
     case ${rt:-x}${rb:-x} in *[!0-9]*) ;; *) remote=",\"remote\":{\"storedBytes\":$rb,\"budgetBytes\":$REMOTE_BUDGET,\"measuredTs\":$rt}" ;; esac
   fi
   printf '{"host":%s,"at":"%s","lastPushTs":%s,"sets":{%s},"unpushedRepos":[%s]%s,"client":"bak/2"}\n' \
@@ -1511,17 +1518,127 @@ due() { # stamp-file days -> 0 when the stamp is missing or older than <days>
 
 REMOTE_BUDGET=${BAK_REMOTE_BUDGET:-6442450944}   # 6 GiB: well inside R2's 10 GB free Standard tier
 
-remote_size_refresh() { # cache the remote repo's stored size (index-only read, no data packs) and alert over budget
-  # -> 0 ok, 1 measuring failed, 2 python3 missing (warned: the R2 size and the budget alert go stale)
-  command -v python3 >/dev/null 2>&1 || { warn "R2 size not refreshed: python3 is not installed (budget alert inactive)"; return 2; }
-  local bytes
-  bytes=$(use_remote; restic stats --no-lock --mode raw-data --json $(lim_args) 2>/dev/null |
-    python3 -c 'import json,sys; print(int(json.load(sys.stdin).get("total_size",0)))') || return 1
-  [ -n "$bytes" ] || return 1
-  printf '%s %s\n' "$(now)" "$bytes" >"$STATE_DIR/remote-size"
-  if [ "$bytes" -gt "$REMOTE_BUDGET" ] && command -v notify-send >/dev/null 2>&1; then
-    notify-send -u critical "bak: R2 backup over budget" "$(human_bytes "$bytes") stored (budget $(human_bytes "$REMOTE_BUDGET")); see bak status" >/dev/null 2>&1 || true
+# ---------- R2 size: live S3 listing (what R2 bills) + Cloudflare's sampled metric (what the dashboard shows) ----------
+
+r2_s3_parts() { # sets R2_EP R2_BUCKET R2_PREFIX from REMOTE_REPO (s3:https://host/bucket[/prefix] or s3:host/bucket[/prefix]); 1 if not S3
+  case $REMOTE_REPO in s3:*) ;; *) return 1 ;; esac
+  local u=${REMOTE_REPO#s3:} scheme=https rest
+  case $u in http://*|https://*) scheme=${u%%://*}; u=${u#*://} ;; esac
+  rest=${u#*/}; [ "$rest" != "$u" ] || return 1
+  R2_EP="$scheme://${u%%/*}"; R2_BUCKET=${rest%%/*}; R2_PREFIX=
+  [ "$rest" = "$R2_BUCKET" ] || R2_PREFIX=${rest#*/}
+  case $R2_BUCKET in ''|*[!a-z0-9.-]*) return 1 ;; esac
+}
+
+r2_aws() { env -u AWS_PROFILE aws --endpoint-url "$R2_EP" --cli-connect-timeout "$CONNECT_TIMEOUT" --cli-read-timeout 60 "$@"; }
+
+r2_live_list() { # -> "bytes objects unfinished_uploads" of the WHOLE bucket (S3 ListObjectsV2, auto-paginated); 1 on failure
+  command -v aws >/dev/null 2>&1 || return 1
+  remote_cfg && r2_s3_parts || return 1
+  local sizes ups n
+  # Contents[].Size only (keys may hold spaces); an empty bucket prints "None"
+  sizes=$(r2_aws s3api list-objects-v2 --bucket "$R2_BUCKET" --query 'Contents[].Size' --output text 2>/dev/null) || return 1
+  if ups=$(r2_aws s3api list-multipart-uploads --bucket "$R2_BUCKET" --query 'Uploads[].Initiated' --output text 2>/dev/null); then
+    n=$(awk '{ for (i = 1; i <= NF; i++) if ($i != "None") c++ } END { print c + 0 }' <<<"$ups")
+  else n='?'; fi
+  awk -v u="$n" '{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+$/) { b += $i; c++ } } END { printf "%.0f %d %s\n", b, c, u }' <<<"$sizes"
+}
+
+cf_sample() { # bucket -> "sample_epoch bytes objects": Cloudflare's latest r2StorageAdaptiveGroups sample; 1 + one warn line if unavailable
+  local b=$1 acct cft since body resp out
+  acct=$(tok cf_account_id); cft=$(tok cf_account_token)
+  if [ -z "$acct" ] || [ -z "$cft" ]; then warn "Cloudflare metric skipped: no ~/.tokens/.cf_account_id / .cf_account_token"; return 1; fi
+  case $acct in *[!0-9a-fA-F]*) warn "Cloudflare metric skipped: cf_account_id is not a hex account id"; return 1 ;; esac
+  command -v curl >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 || { warn "Cloudflare metric skipped: curl/python3 missing"; return 1; }
+  since=$(date -u -d '-2 days' +%Y-%m-%dT%H:%M:%SZ)
+  body=$(printf '{"query":"query($a:String!,$s:Time!){viewer{accounts(filter:{accountTag:$a}){r2StorageAdaptiveGroups(limit:1,filter:{bucketName:\\"%s\\",datetime_geq:$s},orderBy:[datetime_DESC]){max{objectCount payloadSize metadataSize} dimensions{datetime}}}}}","variables":{"a":"%s","s":"%s"}}' "$b" "$acct" "$since")
+  # the token goes through curl's stdin config (printf is a builtin: never in argv)
+  resp=$(printf 'header = "Authorization: Bearer %s"\n' "$cft" |
+    curl -sS --max-time 15 -K - -H 'Content-Type: application/json' --data-binary "$body" https://api.cloudflare.com/client/v4/graphql 2>/dev/null) ||
+    { warn "Cloudflare metric skipped: API unreachable"; return 1; }
+  out=$(python3 -c '
+import json, sys, datetime
+try:
+    d = json.load(sys.stdin)
+    if d.get("errors"):
+        print("ERR API error: " + str(d["errors"][0].get("message", ""))[:160]); sys.exit()
+    g = d["data"]["viewer"]["accounts"][0]["r2StorageAdaptiveGroups"]
+    if not g:
+        print("ERR no storage sample in the last 2 days"); sys.exit()
+    m, t = g[0]["max"], g[0]["dimensions"]["datetime"]
+    e = int(datetime.datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp())
+    print("OK", e, int(m["payloadSize"] or 0) + int(m["metadataSize"] or 0), int(m["objectCount"] or 0))
+except Exception:
+    print("ERR unexpected API response")
+' <<<"$resp")
+  case $out in
+    "OK "*) printf '%s\n' "${out#OK }" ;;
+    *) warn "Cloudflare metric skipped: ${out#ERR }"; return 1 ;;
+  esac
+}
+
+cf_size_refresh() { # -> writes <state>/cf-size "sample_epoch bytes objects fetched_epoch"; prints it; 1 when unavailable
+  local s; remote_cfg && r2_s3_parts || return 1
+  s=$(cf_sample "$R2_BUCKET") || return 1
+  printf '%s %s\n' "$s" "$(now)" >"$STATE_DIR/cf-size.new" && mv "$STATE_DIR/cf-size.new" "$STATE_DIR/cf-size"
+  printf '%s\n' "$s"
+}
+
+gb_bytes() { awk -v b="$1" 'BEGIN { printf "%.2f GB", b / 1e9 }'; }   # decimal GB, the unit Cloudflare bills and shows
+
+r2_status_line() { # state files only -> "R2: 2.98 GB live (3m ago) · dashboard 7.08 GB sampled 04:10"; empty when unmeasured
+  local t b o src ct cb _co
+  [ -r "$STATE_DIR/remote-size" ] || return 0
+  read -r t b o src <"$STATE_DIR/remote-size" || true
+  case ${t:-x}${b:-x} in *[!0-9]*) return 0 ;; esac
+  local line
+  if [ "${src:-}" = list ]; then line="R2: $(gb_bytes "$b") live, $o objects ($(ago "$t") ago)"
+  else line="R2: $(gb_bytes "$b") per restic stats ($(ago "$t") ago)"; fi
+  if [ -r "$STATE_DIR/cf-size" ]; then
+    read -r ct cb _co _ <"$STATE_DIR/cf-size" || true
+    case ${ct:-x}${cb:-x} in *[!0-9]*) ;; *) line="$line · dashboard $(gb_bytes "$cb") sampled $(date -d "@$ct" +%H:%M)" ;; esac
   fi
+  printf '%s\n' "$line"
+}
+
+remote_size_refresh() { # cache the bucket's live size (S3 listing: every object R2 bills) + Cloudflare's sample; alert over budget
+  # -> 0 ok, 1 measuring failed, 2 neither aws nor python3 installed (warned: the R2 size and the budget alert go stale)
+  local live bytes objs src
+  if live=$(r2_live_list); then
+    read -r bytes objs _ <<<"$live"; src=list
+  elif command -v python3 >/dev/null 2>&1; then   # no aws CLI (or listing failed): restic's index view of the repo
+    bytes=$(use_remote; restic stats --no-lock --mode raw-data --json $(lim_args) 2>/dev/null |
+      python3 -c 'import json,sys; print(int(json.load(sys.stdin).get("total_size",0)))') || return 1
+    objs=-; src=restic
+  elif command -v aws >/dev/null 2>&1; then return 1
+  else warn "R2 size not refreshed: neither aws nor python3 is installed (budget alert inactive)"; return 2; fi
+  [ -n "$bytes" ] || return 1
+  printf '%s %s %s %s\n' "$(now)" "$bytes" "$objs" "$src" >"$STATE_DIR/remote-size.new" && mv "$STATE_DIR/remote-size.new" "$STATE_DIR/remote-size"
+  cf_size_refresh >/dev/null 2>&1 || true   # best effort, quiet here (`bak r2-size` shows why it is missing)
+  if [ "$bytes" -gt "$REMOTE_BUDGET" ] && command -v notify-send >/dev/null 2>&1; then
+    notify-send -u critical "bak: R2 backup over budget" "$(gb_bytes "$bytes") stored (budget $(gb_bytes "$REMOTE_BUDGET")); see bak status" >/dev/null 2>&1 || true
+  fi
+}
+
+cmd_r2_size() { # read-only: live listing + Cloudflare sample, both cached in <state>
+  guard_state_paths; mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
+  remote_cfg || die "no remote configured"
+  r2_s3_parts || die "the remote repository is not an S3 URL (s3:https://host/bucket/prefix)"
+  command -v aws >/dev/null 2>&1 || die "aws CLI not installed (needed for the live listing)"
+  local live bytes objs ups t
+  live=$(r2_live_list) || die "R2 listing failed (offline or the R2 keys lack list permission)"
+  read -r bytes objs ups <<<"$live"; t=$(now)
+  printf '%s %s %s list\n' "$t" "$bytes" "$objs" >"$STATE_DIR/remote-size.new" && mv "$STATE_DIR/remote-size.new" "$STATE_DIR/remote-size"
+  say "R2 live: $(gb_bytes "$bytes") ($(awk -v b="$bytes" 'BEGIN { printf "%.2f GiB", b / 1073741824 }')), $objs objects, $ups unfinished uploads (bucket $R2_BUCKET)"
+  [ "$bytes" -le "$REMOTE_BUDGET" ] || say "  OVER BUDGET $(gb_bytes "$REMOTE_BUDGET")"
+  local cf ce cb co lpr
+  if cf=$(cf_size_refresh); then
+    read -r ce cb co <<<"$cf"
+    say "Cloudflare dashboard: $(gb_bytes "$cb") / $co objects, sampled $(date -u -d "@$ce" +%H:%M) UTC = $(date -d "@$ce" +%H:%M) local ($(ago "$ce") ago) — the dashboard shows this sample, not a live count"
+    lpr=$(stamp last-remote-prune.ts)
+    if [ -n "$lpr" ] && [ "$ce" -lt "$lpr" ]; then say "  (that sample predates the last prune at $(date -d "@$lpr" +%H:%M); it should drop at the next sample)"; fi
+  fi
+  return 0
 }
 
 human_bytes() { awk -v b="$1" 'BEGIN { split("B KiB MiB GiB TiB", u); i = 1; while (b >= 1024 && i < 5) { b /= 1024; i++ } printf "%.1f %s", b, u[i] }'; }
@@ -1638,10 +1755,11 @@ cmd_status() {
     say "remote: $(printf '%s' "$REMOTE_REPO" | sed -E 's#(//)[^@/]*@#\1#')"
     if [ -n "$lp" ]; then say "  last successful push: $(ago "$lp") ago"; else say "  last successful push: never"; fi
     local la; la=$(stamp push-last-attempt.ts); [ -z "$la" ] || say "  last attempt: $(ago "$la") ago"
-    if [ -r "$STATE_DIR/remote-size" ]; then
-      local rs_t rs_b; read -r rs_t rs_b <"$STATE_DIR/remote-size"
-      if [ "$rs_b" -gt "$REMOTE_BUDGET" ]; then say "  stored: $(human_bytes "$rs_b") (measured $(ago "$rs_t") ago)  OVER BUDGET $(human_bytes "$REMOTE_BUDGET")"
-      else say "  stored: $(human_bytes "$rs_b") (measured $(ago "$rs_t") ago), budget $(human_bytes "$REMOTE_BUDGET")"; fi
+    local r2l; r2l=$(r2_status_line)
+    if [ -n "$r2l" ]; then
+      local rs_t rs_b; read -r rs_t rs_b _ <"$STATE_DIR/remote-size" || true
+      if [ "${rs_b:-0}" -gt "$REMOTE_BUDGET" ] 2>/dev/null; then say "  $r2l  OVER BUDGET $(gb_bytes "$REMOTE_BUDGET")"
+      else say "  $r2l, budget $(gb_bytes "$REMOTE_BUDGET")"; fi
     fi
     local unp uids; if uids=$(unpushed_ids); then unp=$(grep -c . <<<"$uids" || true); else unp=0; say "  not yet pushed: unknown (local snapshot listing failed)"; fi
     if [ "$unp" -gt 0 ]; then
@@ -2183,6 +2301,7 @@ main() {
     adopt-git) cmd_adopt_git "$@" ;;
     drill) cmd_drill ;;
     r2-setup) cmd_r2_setup "$@" ;;
+    r2-size) cmd_r2_size ;;
     help|-h|--help) awk 'NR>1 && /^#/ {print; next} NR>1 {exit}' "$0" ;;
     *) die "unknown command: $c (try: bak help)" ;;
   esac

@@ -21,6 +21,15 @@ done
 lp=$(rd last-push.ts)
 tip="${tip}pushed to R2: $(age "$lp") ago\n"
 [ -n "$lp" ] && [ $((now - lp)) -gt 7200 ] && stale=1
+# R2 size from bak's cache: <state>/remote-size "ts bytes objects list|restic", <state>/cf-size "sample_epoch bytes objects fetched"
+gb() { awk -v b="$1" 'BEGIN { printf "%.2f GB", b / 1e9 }'; }
+read -r rt rb _ rsrc <"$S/remote-size" 2>/dev/null || true
+case ${rt:-x}${rb:-x} in *[!0-9]*) ;; *)
+  r2="R2: $(gb "$rb")"; [ "${rsrc:-}" = list ] && r2="$r2 live"; r2="$r2 ($(age "$rt"))"
+  read -r ct cb _ _ <"$S/cf-size" 2>/dev/null || true
+  case ${ct:-x}${cb:-x} in *[!0-9]*) ;; *) r2="$r2 · dashboard $(gb "$cb") sampled $(date -d "@$ct" +%H:%M)" ;; esac
+  tip="${tip}${r2}\n" ;;
+esac
 if [ -n "$active" ]; then class=syncing; icon="󰓦"; tip="${tip}running: $active\n"
 elif [ "$failed" = 1 ]; then class=failed; icon="󰀦"
 elif [ "$stale" = 1 ]; then class=stale; icon="󰓧"
