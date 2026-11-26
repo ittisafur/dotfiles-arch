@@ -85,8 +85,8 @@
 #   BAK_TOKENS_DIR BAK_STATE_DIR BAK_EXCLUDES BAK_CLAUDE_MEM_DIR BAK_WORKS_ROOTS BAK_NOTES_ROOT BAK_HOST
 #   BAK_PROJECT_DISCOVERY (0=off) BAK_PROJECT_DEPTH (4) BAK_PROJECT_MAX_GB (5) BAK_PROJECT_MARKERS (override, space separated
 #   names/globs) BAK_PROJECT_EXCLUDE (space separated extra path globs)
-#   BAK_REMOTE_MAX_UNUSED (2%; 0 would repack partly-used cold Infrequent Access packs every day) BAK_REMOTE_MAX_REPACK (2G)
-#   BAK_REMOTE_PRUNE_DAYS (1) BAK_CHECK_SUBSET (10%)
+#   BAK_REMOTE_MAX_UNUSED (10%) BAK_REMOTE_MAX_REPACK (1G): R2 bills the daily PEAK; prune uploads repacked packs before deleting old ones, so this caps the spike
+#   BAK_REMOTE_PRUNE_DAYS (7: forget runs daily and is free; prune, which causes the peak, weekly) BAK_CHECK_SUBSET (10%)
 #   BAK_REMOTE_SIZE_TTL (3600 s, R2 size refresh after a push)  BAK_WORKS_GIT_EXCLUDE (1)  BAK_ADOPT_CLONE_TIMEOUT (600 s)
 #   BAK_ADOPT_GIT_DEFER (empty; see works above)
 #   BAK_KEEP_<TAG> (override one tag's retention)  BAK_MAINT_LOCK_WAIT (3600 s)  BAK_REMOTE_BUDGET (bytes, default 6 GiB)
@@ -1659,11 +1659,11 @@ cmd_maintenance() {
       say "== remote: forget (no prune), check structure"
       (cmd_forget --remote) || rc=$?
       (cmd_check --remote) || rc=$?
-      if due last-remote-prune.ts "${BAK_REMOTE_PRUNE_DAYS:-1}"; then
+      if due last-remote-prune.ts "${BAK_REMOTE_PRUNE_DAYS:-7}"; then
         # daily, tolerating 2% unused space: with --max-unused 0 every partly-used pack would be repacked each day, and old
         # packs are Infrequent Access (retrieval fee + 30-day minimum on the rewrite). Fully unused packs are still deleted.
         say "== remote: prune (bounded repack so cold packs are not rewritten needlessly)"
-        if (use_remote; restic prune --retry-lock 30m --max-unused "${BAK_REMOTE_MAX_UNUSED:-2%}" --max-repack-size "${BAK_REMOTE_MAX_REPACK:-2G}" $(lim_args)); then
+        if (use_remote; restic prune --retry-lock 30m --max-unused "${BAK_REMOTE_MAX_UNUSED:-10%}" --max-repack-size "${BAK_REMOTE_MAX_REPACK:-1G}" $(lim_args)); then
           now >"$STATE_DIR/last-remote-prune.ts"
         else rc=1; fi
       fi
@@ -2246,7 +2246,7 @@ What Infrequent Access means for you (Cloudflare R2 pricing, check current rates
   - 30-day minimum storage duration: deleting or overwriting an IA object early is billed for the remaining days.
   - Data retrieval is billed (about \$0.01/GB) and IA storage is OUTSIDE the free tier (the 10 GB free tier is Standard only).
   - So avoid reading cold packs needlessly. bak therefore: runs remote 'forget' daily and 'prune' every
-    ${BAK_REMOTE_PRUNE_DAYS:-1} day(s) with --max-unused ${BAK_REMOTE_MAX_UNUSED:-2%} --max-repack-size ${BAK_REMOTE_MAX_REPACK:-2G}
+    ${BAK_REMOTE_PRUNE_DAYS:-7} day(s) with --max-unused ${BAK_REMOTE_MAX_UNUSED:-10%} --max-repack-size ${BAK_REMOTE_MAX_REPACK:-1G}
     (prune reads+rewrites packs it repacks; packs younger than the IA transition are Standard, so that read is free);
     remote 'check' is structure-only daily, with a 5% data read monthly.
     Restoring a whole snapshot from R2 reads every pack it needs: roughly (restored GB) x \$0.01.
