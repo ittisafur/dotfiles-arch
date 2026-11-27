@@ -33,6 +33,29 @@ BOOTSTRAP_SKIP=${BOOTSTRAP_SKIP:-}
 log() { printf '%s\n' "$*"; }
 warn() { printf 'warn: %s\n' "$*" >&2; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+# Wrong-attempt lines: quirky on the first miss, serious by the third. (nag_sudo / nag_otp take the attempt number.)
+nag_sudo() { case "$1" in
+  1) echo "Your password will not echo: that is shyness, not a bug. sudo allows 3 tries; after that I stop so nothing is left half-installed." ;;
+  *) echo "Three misses. Stopping here so nothing is left half-installed; rerun once you have the password (an account lockout may need a few minutes to clear)." ;;
+esac; }
+nag_pass() { case "$1" in
+  1) echo "The passphrase and the bundle disagree. Typos happen to the best of us; once more." ;;
+  2) echo "Second miss. Check caps lock and the keyboard layout; the 60-second window is still ticking." ;;
+  *) echo "Third miss. Not unlocking this way; stopping. Start over for a fresh code, with the right passphrase in hand." ;;
+esac; }
+nag_otp() { case "$1" in
+  1) echo "Nope. Even good thumbs fumble six digits; the next code lands within 30 seconds." ;;
+  2) echo "Second miss. Check the clock on your phone and on this machine; a skewed clock rejects correct codes." ;;
+  *) echo "Third miss. Downloads lock after repeated wrong codes, so I'm stopping; check the time on your phone and start again." ;;
+esac; }
+
+# Stock sudo gives 3 tries (one pam_faillock strike each); replacing its retry loop costs two strikes per miss, so we only frame it.
+sudo_ask() {
+  sudo -n -v 2>/dev/null && return 0
+  log "$(nag_sudo 1)"
+  sudo -v
+}
 skip() { for _s in $BOOTSTRAP_SKIP; do [ "$_s" = "$1" ] && return 0; done; return 1; }
 
 KEEPALIVE_PID=
@@ -48,7 +71,7 @@ if skip pkgs; then
 else
   command -v sudo >/dev/null 2>&1 || die "sudo missing"
   log "==> sudo (needed once; kept alive for the whole run)"
-  sudo -v || die "sudo failed"
+  sudo_ask || die "$(nag_sudo 3)"
   ( while :; do sleep 50; sudo -n -v 2>/dev/null || exit 0; done ) &
   KEEPALIVE_PID=$!
   command -v omarchy >/dev/null 2>&1 || die "this installer targets Omarchy (omarchy CLI not found)"
@@ -103,29 +126,41 @@ clock_check() { # $1 headers file
 # Decrypt with the passphrase deadline: when an authenticator code was accepted (CODE_AT set),
 # the passphrase must be entered within BOOT_PASSPHRASE_DEADLINE (default 60) s of that moment.
 # The bearer/file paths have no deadline. On timeout or failure the bundle copy is deleted.
-decrypt_bundle() { # $1 dir holding secrets.age
-  _dl=${BOOT_PASSPHRASE_DEADLINE:-60}; _rc=0
+decrypt_bundle() { # $1 dir holding secrets.age; up to 3 passphrase tries, all inside the 60 s window that follows a code
+  _dl=${BOOT_PASSPHRASE_DEADLINE:-60}; _pa=0
   if [ -z "$CODE_AT" ]; then
-    age -d -o "$1/bundle.tar" "$1/secrets.age" || die "decryption failed (wrong passphrase?)"
-    return 0
+    while :; do
+      _pa=$((_pa + 1))
+      age -d -o "$1/bundle.tar" "$1/secrets.age" && return 0
+      [ "$_pa" -lt 3 ] || die "$(nag_pass 3)"
+      warn "$(nag_pass "$_pa") ($_pa/3)"
+    done
   fi
-  _left=$((_dl - ($(date +%s) - CODE_AT)))
-  if [ "$_left" -le 0 ]; then
-    rm -f "$1/secrets.age" "$1/secrets.age.hdr" "$1/bundle.tar"
-    die "too slow: start over, a new authenticator code is needed"
-  fi
-  log "Enter the passphrase within $_dl s (the code was just accepted)"
-  if command -v timeout >/dev/null 2>&1; then
-    timeout --foreground "$_left" age -d -o "$1/bundle.tar" "$1/secrets.age" || _rc=$?
-  else
-    warn "timeout not found; the $_dl s passphrase deadline is not enforced"
-    age -d -o "$1/bundle.tar" "$1/secrets.age" || _rc=$?
-  fi
-  if [ "$_rc" -ne 0 ]; then
-    rm -f "$1/secrets.age" "$1/secrets.age.hdr" "$1/bundle.tar"
-    [ "$_rc" -ne 124 ] || die "too slow: start over, a new authenticator code is needed"
-    die "decryption failed (wrong passphrase?)"
-  fi
+  log "Enter the passphrase within $_dl s of the code being accepted (3 tries inside that window)"
+  command -v timeout >/dev/null 2>&1 || warn "timeout not found; the $_dl s passphrase deadline is not enforced"
+  while :; do
+    _left=$((_dl - ($(date +%s) - CODE_AT)))
+    if [ "$_left" -le 0 ]; then
+      rm -f "$1/secrets.age" "$1/secrets.age.hdr" "$1/bundle.tar"
+      die "too slow: start over, a new authenticator code is needed"
+    fi
+    _pa=$((_pa + 1)); _rc=0
+    if command -v timeout >/dev/null 2>&1; then
+      timeout --foreground "$_left" age -d -o "$1/bundle.tar" "$1/secrets.age" || _rc=$?
+    else
+      age -d -o "$1/bundle.tar" "$1/secrets.age" || _rc=$?
+    fi
+    [ "$_rc" -ne 0 ] || return 0
+    if [ "$_rc" -eq 124 ]; then
+      rm -f "$1/secrets.age" "$1/secrets.age.hdr" "$1/bundle.tar"
+      die "too slow: start over, a new authenticator code is needed"
+    fi
+    if [ "$_pa" -ge 3 ]; then
+      rm -f "$1/secrets.age" "$1/secrets.age.hdr" "$1/bundle.tar"
+      die "$(nag_pass 3)"
+    fi
+    warn "$(nag_pass "$_pa") ($_pa/3)"
+  done
 }
 
 # Backup phrases (single use): 6 words [a-z]{2,12} joined by '-'. Normalise like the worker does:
@@ -158,8 +193,8 @@ fetch_bundle() { # $1 url, $2 dest
       case "$_code" in
         [0-9][0-9][0-9][0-9][0-9][0-9]) ;;
         *) if phrase_ok "$_code"; then _kind=phrase; else
-             _try=$((_try + 1)); [ "$_try" -lt 3 ] || die "no valid authenticator code or backup phrase after 3 attempts"
-             warn "enter the 6-digit code or a backup phrase of 6 words; try again"; continue
+             _try=$((_try + 1)); [ "$_try" -lt 3 ] || die "$(nag_otp 3)"
+             warn "$(nag_otp "$_try") (6-digit code or 6-word backup phrase; $_try/3)"; continue
            fi ;;
       esac
       _hc=$(printf 'header = "X-Boot-OTP: %s"\n' "$_code" \
@@ -176,8 +211,8 @@ fetch_bundle() { # $1 url, $2 dest
              warn "the saved bearer token was rejected; falling back to an authenticator code"; _bearer=0; continue
            fi
            _try=$((_try + 1))
-           [ "$_try" -lt 3 ] || die "invalid code or phrase (3 attempts); check the time on your phone"
-           warn "invalid code or phrase ($_try/3); wait for the next code and try again" ;;
+           [ "$_try" -lt 3 ] || die "$(nag_otp 3)"
+           warn "$(nag_otp "$_try") ($_try/3)" ;;
       *) die "download failed: HTTP $_hc from $_url" ;;
     esac
   done
