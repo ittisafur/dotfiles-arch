@@ -53,7 +53,19 @@ case "$cmd" in
     echo "systemctl $scope start $*" >>"$STUB_STATE/calls"
     [ -n "${STUB_NO_START:-}" ] && exit 1
     echo "active:$scope:$unit" >>"$STUB_STATE/units" ;;
+  reload|restart) echo "systemctl $scope $cmd $*" >>"$STUB_STATE/calls" ;;
+  disable)
+    echo "systemctl $scope disable $*" >>"$STUB_STATE/calls"
+    grep -vx "$scope:$unit" "$STUB_STATE/units" | grep -vx "active:$scope:$unit" >"$STUB_STATE/units.n" 2>/dev/null; mv "$STUB_STATE/units.n" "$STUB_STATE/units" ;;
   *) exit 0 ;;
+esac
+EOF
+cat >"$BIN/sshd" <<'EOF'
+#!/bin/sh
+# sshd -t (config test) / sshd -T (effective settings); STUB_SSHD_BADCONF=1 fails -t, STUB_SSHD_PW=yes reports passwords allowed
+case "$1" in
+  -t) echo "sshd -t" >>"$STUB_STATE/calls"; [ -n "${STUB_SSHD_BADCONF:-}" ] && exit 255; exit 0 ;;
+  -T) echo "sshd -T" >>"$STUB_STATE/calls"; printf 'port 22\npasswordauthentication %s\npermitrootlogin no\n' "${STUB_SSHD_PW:-no}" ;;
 esac
 EOF
 cat >"$BIN/sudo" <<'EOF'
@@ -93,7 +105,7 @@ PATH=$BIN:$REAL_PATH; export PATH
 reset() {
   rm -rf "$S"; mkdir -p "$S"; : >"$S/calls"; : >"$S/installed"; : >"$S/units"; : >"$S/uvtools"
   rm -rf "$HOME/.config" "$HOME/.local" "$HOME/.gitconfig" "$HOME/.cache"
-  unset STUB_FAIL STUB_FAIL_UV VOXTYPE_MODEL STUB_NO_USERMGR STUB_NO_START DEVTOOLS_SSHD
+  unset STUB_FAIL STUB_FAIL_UV VOXTYPE_MODEL STUB_NO_USERMGR STUB_NO_START DEVTOOLS_SSHD STUB_SSHD_BADCONF STUB_SSHD_PW
   SSHD_DROPIN_DIR="$S/sshd_config.d"; export SSHD_DROPIN_DIR
 }
 calls() { cat "$S/calls"; }
@@ -203,7 +215,11 @@ want "sshd: openssh + key-only drop-in written first, then enable --now via sudo
 sudo mkdir -p $SSHD_DROPIN_DIR
 sudo tee $SSHD_DROPIN_DIR/10-dotfiles-hardening.conf
 sudo systemctl enable --now sshd.service
-systemctl sys enable --now sshd.service"
+systemctl sys enable --now sshd.service
+sudo sshd -t
+sshd -t
+sudo sshd -T
+sshd -T"
 { grep -q '^PasswordAuthentication no' "$SSHD_DROPIN_DIR/10-dotfiles-hardening.conf" && grep -q '^KbdInteractiveAuthentication no' "$SSHD_DROPIN_DIR/10-dotfiles-hardening.conf" && grep -q '^PermitRootLogin no' "$SSHD_DROPIN_DIR/10-dotfiles-hardening.conf"; } \
   && ok "sshd: drop-in disables password, keyboard-interactive and root login" || bad "sshd: drop-in content wrong"
 reset; DEVTOOLS_SSHD=0 _devtools_sshd >/dev/null 2>&1
@@ -213,7 +229,16 @@ calls | grep -q 'enable --now sshd' && bad "sshd: enabled although the hardening
 reset
 _devtools_sshd >/dev/null 2>&1
 n=$(ncalls); _devtools_sshd >/dev/null 2>&1
-[ "$(ncalls)" = "$n" ] && ok "sshd: second call changes nothing" || bad "sshd: acted again when already enabled"
+if calls | tail -n +$((n + 1)) | grep -Eq 'tee|enable|reload|restart|disable'; then bad "sshd: acted again when already enabled"; else ok "sshd: second call writes/enables/reloads nothing (only re-verifies)"; fi
+reset; printf 'sys:sshd.service\nactive:sys:sshd.service\n' >"$S/units"
+_devtools_sshd >/dev/null 2>&1
+if calls | grep -q 'reload sshd.service'; then ok "sshd: running sshd is validated and reloaded when the drop-in is newly written"; else bad "sshd: no reload after writing the drop-in ($(calls | tr '\n' ','))"; fi
+reset; STUB_SSHD_BADCONF=1 _devtools_sshd >/dev/null 2>&1
+if calls | grep -q 'reload'; then bad "sshd: reloaded despite a failing sshd -t"; else ok "sshd: a failing sshd -t never reloads"; fi
+reset; printf 'sys:sshd.service\nactive:sys:sshd.service\n' >"$S/units"; STUB_SSHD_PW=yes _devtools_sshd >/dev/null 2>&1
+if calls | grep -q 'disable --now sshd.service'; then ok "sshd: positive passwordauthentication yes turns sshd off"; else bad "sshd: password-yes not handled"; fi
+reset; _devtools_sshd >/dev/null 2>&1
+if calls | grep -q 'disable'; then bad "sshd: disabled although verification was key-only"; else ok "sshd: verified key-only is left running"; fi
 
 # 9. voxtype: package present -------------------------------------------------------------------------------
 reset

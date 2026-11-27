@@ -59,27 +59,55 @@ _devtools_sshd_harden() {
   _sd=${SSHD_DROPIN_DIR:-/etc/ssh/sshd_config.d}
   _sf="$_sd/10-dotfiles-hardening.conf"
   if [ -f "$_sf" ] && grep -q '^PasswordAuthentication no' "$_sf" 2>/dev/null; then return 0; fi
+  _SSHD_WRITTEN=1
   sudo mkdir -p "$_sd" 2>/dev/null || pkexec mkdir -p "$_sd" 2>/dev/null || return 1
   printf '%s\n' '# written by dotfiles install/65-devtools.sh: key-only inbound ssh' \
     'PasswordAuthentication no' 'KbdInteractiveAuthentication no' 'PermitRootLogin no' \
     | sudo tee "$_sf" >/dev/null 2>&1 || return 1
 }
 
+# Apply and VERIFY the key-only drop-in on a running sshd: validate the config, reload, then read the effective
+# settings back (`sshd -T`). A positive "passwordauthentication yes" turns sshd off again (fail closed).
+_devtools_sshd_verify() {
+  if ! sudo sshd -t 2>/dev/null; then
+    warn "sshd -t rejects the configuration: not reloading; fix /etc/ssh/sshd_config(.d) (sshd left as is)"
+    return 0
+  fi
+  if [ "${_SSHD_WRITTEN:-}" = 1 ] && [ "${_SSHD_WAS_ACTIVE:-}" = 1 ]; then
+    sudo systemctl reload sshd.service 2>/dev/null || sudo systemctl restart sshd.service 2>/dev/null || \
+      warn "could not reload sshd; the key-only setting applies after: sudo systemctl restart sshd.service"
+  fi
+  _eff=$(sudo sshd -T 2>/dev/null) || { warn "could not read the effective sshd settings (sshd -T); verify PasswordAuthentication manually"; return 0; }
+  if printf '%s\n' "$_eff" | grep -qix 'passwordauthentication yes'; then
+    warn "sshd still allows password logins (another config wins); disabling sshd.service"
+    sudo systemctl disable --now sshd.service 2>/dev/null || pkexec systemctl disable --now sshd.service 2>/dev/null || true
+    return 0
+  fi
+  if printf '%s\n' "$_eff" | grep -qix 'passwordauthentication no'; then
+    log "sshd verified key-only (passwordauthentication no)"
+  else
+    warn "could not confirm PasswordAuthentication in sshd -T output; verify manually"
+  fi
+}
+
 _devtools_sshd() {
   if [ "${DEVTOOLS_SSHD:-1}" = 0 ]; then log "skip: sshd (DEVTOOLS_SSHD=0)"; return 0; fi
   _repo_add openssh
+  _SSHD_WRITTEN=; _SSHD_WAS_ACTIVE=
   if ! _devtools_sshd_harden; then
     warn "could not write the key-only sshd drop-in; sshd NOT enabled (fix permissions, or DEVTOOLS_SSHD=0 to skip)"
     return 0
   fi
   if systemctl is-enabled --quiet sshd.service 2>/dev/null && systemctl is-active --quiet sshd.service 2>/dev/null; then
-    log "present: sshd.service enabled and active (key-only)"
-    return 0
+    log "present: sshd.service enabled and active"
+    _SSHD_WAS_ACTIVE=1
+  else
+    log "enabling sshd.service (key-only drop-in: PasswordAuthentication no, PermitRootLogin no)"
+    sudo systemctl enable --now sshd.service 2>/dev/null || \
+      pkexec systemctl enable --now sshd.service 2>/dev/null || \
+      { warn "enable sshd manually: sudo systemctl enable --now sshd.service"; return 0; }
   fi
-  log "enabling sshd.service (key-only: PasswordAuthentication no, PermitRootLogin no)"
-  sudo systemctl enable --now sshd.service 2>/dev/null || \
-    pkexec systemctl enable --now sshd.service 2>/dev/null || \
-    warn "enable sshd manually: sudo systemctl enable --now sshd.service"
+  _devtools_sshd_verify
 }
 
 install_devtools() {
