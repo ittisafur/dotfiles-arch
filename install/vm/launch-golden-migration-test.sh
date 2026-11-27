@@ -35,6 +35,7 @@ done
 if [ -n "$IP" ]; then
   log "Guest IP: $IP  (ssh tester@$IP)"
   "$HERE/guest-tz.sh" "tester@$IP" || true   # the reverted snapshot is back on Africa/Abidjan
+  "$HERE/guest-disk.sh" "tester@$IP" || log "warn: guest disk not grown or under ${VM_MIN_FREE_GB:-20} GB free (Omarchy Update needs 10 GB)"   # a revert is back to 60 GB
 else
   log "Guest IP: not ready yet (check: virsh -c qemu:///system domifaddr $VM)"
 fi

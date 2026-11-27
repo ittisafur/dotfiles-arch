@@ -11,6 +11,7 @@ SSH="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMod
 OK=''; for _ in $(seq 1 60); do $SSH true 2>/dev/null && { OK=1; break; }; sleep 3; done
 [ -n "$OK" ] || { echo "ssh to $IP never became ready" >&2; exit 4; }
 sh "$HERE/guest-tz.sh" "${VM_USER:-$USER}@$IP" || true
+sh "$HERE/guest-disk.sh" "${VM_USER:-$USER}@$IP" || echo "warn: guest disk not grown or under ${VM_MIN_FREE_GB:-20} GB free" >&2
 tar -C "$ROOT" --exclude='./.notes' --exclude='*.log' -cf - . | $SSH 'rm -rf ~/dotfiles; mkdir ~/dotfiles && tar -C ~/dotfiles -xf -'
 set +e
 # TIER=all: everything in the foreground, so the tests below see the finished install.

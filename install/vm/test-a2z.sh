@@ -6,7 +6,7 @@
 #   0. (default on, A2Z_FRESH_BACKUP=0 disables) on the HOST: `bak run` learnings works databases history home (each tolerant), then
 #      `bak push`, printing sizes and `bak r2-size`: the clone then starts from a fresh backup. `downloads` is never run here.
 #      Refused when the host is itself a VM. A2Z_BACKUP_SETS overrides the list.
-#   1. revert SNAPSHOT (default fresh-spice) --running, wait for ssh, set guest clock + timezone (guest-tz.sh)
+#   1. revert SNAPSHOT (default fresh-spice) --running, wait for ssh, set guest clock + timezone (guest-tz.sh), grow the disk (guest-disk.sh)
 #   2. copy ONLY the bearer ~/.tokens/.boot into the guest (mode 600, over ssh stdin, never argv)
 #   3. run `curl -fsSL https://boot.levantarlabs.com | sh` in the guest over `ssh -tt`, driven by pty-feed.py: it types the
 #      bundle passphrase (host file ~/.tokens/.vm) at the age prompt, and the sudo password if one is ever asked
@@ -54,7 +54,7 @@ if [ "${A2Z_DRY_RUN:-0}" = 1 ]; then
 A2Z DRY RUN (no virsh, no ssh, nothing is read or written on the VM)
   vm=$VM user=$VM_USER snapshot=$SNAP out=$OUT timeout=${TMO}s poll=${POLL}s
   0. $( [ "${A2Z_FRESH_BACKUP:-1}" = 0 ] && echo "fresh backup: DISABLED (A2Z_FRESH_BACKUP=0)" || echo "fresh backup on the HOST (refused if the host is a VM): bak run ${A2Z_BACKUP_SETS:-learnings works databases history home} (each tolerant; never downloads), bak push, then bak status + bak r2-size" )
-  1. virsh snapshot-revert $VM $SNAP --running; wait for an IPv4 + ssh; guest-tz.sh (clock + timezone)
+  1. virsh snapshot-revert $VM $SNAP --running; wait for an IPv4 + ssh; guest-tz.sh (clock + timezone); guest-disk.sh (grow the disk to ${VM_DISK_GB:-100} GB, need >= ${VM_MIN_FREE_GB:-20} GB free)
   2. guard: the guest must be a VM (systemd-detect-virt); refuse if BACKUP_PUSH_IN_VM / FIRST_BACKUP_IN_VM is set here
   3. copy the bearer $BEARER ($(fileinfo "$BEARER")) to the guest ~/.tokens/.boot (dir 700, file 600) over ssh stdin
   4. one-liner: ssh -tt guest 'curl -fsSL $BOOT_URL | sh' under pty-feed.py
@@ -119,6 +119,7 @@ GUEST=$VM_USER@$IP
 OK=''; for _ in $(seq 1 60); do gssh true 2>/dev/null && { OK=1; break; }; sleep 3; done
 [ -n "$OK" ] || die "ssh to $IP never became ready" 4
 sh "$HERE/guest-tz.sh" "$GUEST" || true
+sh "$HERE/guest-disk.sh" "$GUEST" || die "the guest has less than ${VM_MIN_FREE_GB:-20} GB free (or the disk could not be grown): refusing to run the installer" 7
 gssh 'systemd-detect-virt --quiet' || die "the guest does not look like a VM: refusing to restore real keys onto it" 5
 START=$(gssh 'date +%s')
 log "guest $GUEST ready (epoch $START)"

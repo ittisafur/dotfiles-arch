@@ -8,7 +8,7 @@ ISO=${OMARCHY_ISO:-$HOME/Downloads/omarchy.iso}
 # NOTE: no --tpm (94-virt.sh does not install swtpm)
 # Spice + vdagent channel = bidirectional clipboard with virt-manager. Also qemu-ga for virsh/qemu-agent.
 virt-install --connect qemu:///system --name "$VM" --memory "${VM_RAM_MB:-12288}" --vcpus "${VM_CPUS:-10}" \
-  --disk size=60,format=qcow2,bus=virtio --cdrom "$ISO" \
+  --disk size="${VM_DISK_GB:-100}",format=qcow2,bus=virtio --cdrom "$ISO" \
   --boot uefi --osinfo archlinux --graphics spice --video virtio \
   --channel unix,target_type=virtio,name=org.qemu.guest_agent.0 \
   --channel spicevmc,target_type=virtio,name=com.redhat.spice.0 \

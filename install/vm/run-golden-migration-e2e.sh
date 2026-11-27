@@ -66,6 +66,7 @@ for _ in $(seq 1 90); do
 done
 [ -n "$OK" ] || die "ssh never ready (key in guest authorized_keys?)"
 "$HERE/guest-tz.sh" "${VM_USER}@${IP}" || true
+"$HERE/guest-disk.sh" "${VM_USER}@${IP}" || log "warn: guest disk not grown or under ${VM_MIN_FREE_GB:-20} GB free"
 
 [ "${SKIP_SSH:-0}" = 1 ] && { log "SKIP_SSH: done"; exit 0; }
 

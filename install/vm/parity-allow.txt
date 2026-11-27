@@ -44,3 +44,4 @@ d .zshrc_*                 # host-only: leftover dated backup symlink from an ol
 # --- more by-design items (2026-11-27 first live run) ------------------------------------------------------
 g zsh                      # the installer is bash-only by design; zsh is a host leftover
 b Documents/.~lock.*       # LibreOffice lock files: transient, never meaningful on a clone
+c tokens:.boot             # test-a2z.sh deletes the bearer from the guest when it ends (the restored copy goes with it)

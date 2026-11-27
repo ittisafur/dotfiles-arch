@@ -13,6 +13,8 @@ command -v restic >/dev/null 2>&1 || { printf 'skip- restic not installed\n'; ex
 T=$(mktemp -d "${TMPDIR:-/tmp}/bak-chunker.XXXXXX"); trap 'rm -rf "$T"' EXIT INT TERM
 export HOME=$T/home XDG_STATE_HOME=$T/state BAK_TOKENS_DIR=$T/tokens BAK_ENV_FILE=/dev/null
 export RESTIC_PASSWORD=test-pw RESTIC_CACHE_DIR=$T/cache
+# The test pushes between throw-away filesystem repos only; inside a VM the push guard would refuse before the chunker guard runs.
+export BACKUP_PUSH_IN_VM=1
 mkdir -p "$HOME" "$XDG_STATE_HOME" "$BAK_TOKENS_DIR"
 poly() { RESTIC_REPOSITORY=$1 restic cat config 2>/dev/null | sed -n 's/.*"chunker_polynomial": *"\([^"]*\)".*/\1/p'; }
 # restic's own size accounting: bytes of data actually stored in the repo

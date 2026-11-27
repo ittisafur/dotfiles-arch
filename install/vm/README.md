@@ -135,3 +135,13 @@ it waits on `guest-status.sh` (tier 2 final + adopts not pending, stuck ones rep
   removed); `main.sh` exit-code capture broke under `set -e` when any module failed (fixed, see below).
 - `main.sh` fix (applied, `install/main.sh:57`): the wrapper line is
   `{ BOOTSTRAP_LOGGING=1 BOOTSTRAP_LOG="$BOOTSTRAP_LOG" sh "$0" "$@" && echo 0 >"$_rcf" || echo $? >"$_rcf"; } 2>&1 | tee "$BOOTSTRAP_LOG"`.
+
+## Disk space (`guest-disk.sh`)
+
+A revert to a snapshot recreates the disk layer at the size it had when the snapshot was taken (60 GB), and Omarchy's own
+**Update needs at least 10 GB free** while the installer, the apps and the AUR builds need far more. So every script that reverts
+the VM (`test-golden.sh`, `launch-golden-migration-test.sh`, `run-golden-migration-e2e.sh`, `test-a2z.sh`) runs
+`install/vm/guest-disk.sh user@ip` right after the clock/timezone step: it grows the virtual disk to `VM_DISK_GB` (default 100,
+sparse: the host only spends what the guest uses), extends the root partition and the filesystem inside the guest, and fails
+when less than `VM_MIN_FREE_GB` (default 20) is free. `test-a2z.sh` treats that as fatal and refuses to install; the others warn.
+`create-golden.sh` also creates new VMs with `VM_DISK_GB` (default 100). Growing only: nothing is shrunk or rewritten.

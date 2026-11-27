@@ -302,5 +302,38 @@ if command -v git >/dev/null 2>&1; then
   grep -q '^SKIP  e ' "$T/o1.out" && ok "PARITY_SKIP sections print as SKIP" || bad "no SKIP line"
 else skip "git missing: parity tests"; fi
 
+# ---- 6. guest-disk.sh: grows only when needed, enforces the free-space minimum, wired into every revert script -----
+GD=$V/guest-disk.sh
+mkdir -p "$T/gd/bin"
+cat >"$T/gd/bin/virsh" <<'EOS'
+#!/bin/sh
+# stub: `virsh -c qemu:///system domblkinfo VM vda` -> capacity from $GD_CAP ; `blockresize` is recorded
+case " $* " in
+  *" domblkinfo "*) printf 'Capacity:       %s\nAllocation:     1\nPhysical:       1\n' "$GD_CAP" ;;
+  *" blockresize "*) echo "blockresize $*" >>"$GD_CALLS" ;;
+esac
+EOS
+cat >"$T/gd/bin/ssh" <<'EOS'
+#!/bin/sh
+# stub guest: swallow the script on stdin, record that it was sent, answer with $GD_GUEST_RC
+cat >/dev/null; echo "ssh $*" >>"$GD_CALLS"; echo "guest-disk: root has ${GD_FREE:-50} GB free (need 20)"; exit "${GD_GUEST_RC:-0}"
+EOS
+chmod +x "$T/gd/bin/virsh" "$T/gd/bin/ssh"
+gd() { : >"$T/gd/calls"; env PATH="$T/gd/bin:$PATH" GD_CALLS="$T/gd/calls" VIRSH="virsh" "$@"; }
+gd env GD_CAP=64424509440 sh "$GD" tester@1.2.3.4 >"$T/gd/o1" 2>&1; r1=$?
+if [ "$r1" = 0 ] && grep -q "blockresize.* vda 100G" "$T/gd/calls" && grep -q "60 GB -> 100 GB" "$T/gd/o1"; then ok "guest-disk: a 60 GB disk is grown to 100 GB and the guest is told to extend"; else bad "guest-disk grow ($r1): $(cat "$T/gd/calls" "$T/gd/o1" 2>/dev/null | tr '\n' ' ')"; fi
+gd env GD_CAP=107374182400 sh "$GD" tester@1.2.3.4 >"$T/gd/o2" 2>&1
+if grep -q blockresize "$T/gd/calls"; then bad "guest-disk: resized an already 100 GB disk"; else ok "guest-disk: an already big disk is not resized again (idempotent)"; fi
+gd env GD_CAP=107374182400 GD_GUEST_RC=4 sh "$GD" tester@1.2.3.4 >"$T/gd/o3" 2>&1; r3=$?
+[ "$r3" = 4 ] && ok "guest-disk: under the free-space minimum the script fails (rc 4, so a2z refuses to install)" || bad "guest-disk: min-free rc $r3"
+gd env GD_CAP=107374182400 VM_DISK_GB=abc sh "$GD" tester@1.2.3.4 >/dev/null 2>&1; r4=$?
+[ "$r4" = 2 ] && ok "guest-disk: a non-numeric size is rejected" || bad "guest-disk: bad size rc $r4"
+gd env GD_CAP=107374182400 sh "$GD" >/dev/null 2>&1; r5=$?
+[ "$r5" = 2 ] && ok "guest-disk: needs a user@host argument" || bad "guest-disk: usage rc $r5"
+miss=''; for f in test-golden.sh run-golden-migration-e2e.sh launch-golden-migration-test.sh test-a2z.sh; do grep -q 'guest-disk.sh' "$V/$f" || miss="$miss $f"; done
+[ -z "$miss" ] && ok "guest-disk.sh runs after every revert (golden test, e2e, launcher, a2z)" || bad "guest-disk.sh missing in:$miss"
+grep -q 'refusing to run the installer' "$V/test-a2z.sh" && ok "a2z refuses to install when the guest has too little free space" || bad "a2z has no free-space refusal"
+grep -q 'VM_DISK_GB:-100' "$V/create-golden.sh" && ok "create-golden.sh defaults to a 100 GB disk" || bad "create-golden.sh still 60 GB"
+
 [ "$fail" -eq 0 ] && echo "vmrig: all checks passed"
 exit "$fail"
