@@ -52,6 +52,35 @@ mkdir -p "$T/h1/.tokens"; printf 'CANARY-pass-77\n' >"$T/h1/.tokens/.vm"; printf
 PATH="$T/stub:$PATH" HOME="$T/h1" A2Z_DRY_RUN=1 sh "$V/test-a2z.sh" "$T/a2z-out" >"$T/canary.out" 2>&1
 grep -q 'CANARY' "$T/canary.out" && bad "dry run printed a secret value" || ok "dry run prints file state only, never contents"
 
+# ---- 2b. fresh-backup step: plan, tolerance, never downloads, VM-host guard -----------------------------------------------
+grep -q 'bak run learnings works databases history home' "$T/dry.out" && grep -q 'bak push' "$T/dry.out" && grep -q 'r2-size' "$T/dry.out" && ok "dry run plans the fresh-backup step (sets, push, r2-size)" || bad "dry-run lacks the fresh-backup step"
+grep -q 'bak run [a-z ]*downloads' "$T/dry.out" && bad "dry run would run the downloads set" || ok "downloads set is never in the plan"
+A2Z_DRY_RUN=1 A2Z_FRESH_BACKUP=0 sh "$V/test-a2z.sh" "$T/a2z-out" 2>&1 | grep -q 'DISABLED' && ok "A2Z_FRESH_BACKUP=0 disables the step in the plan" || bad "A2Z_FRESH_BACKUP=0 not reflected"
+mkdir -p "$T/h2/.tokens"; printf 'x\n' >"$T/h2/.tokens/.vm"; printf 'x\n' >"$T/h2/.tokens/.boot"
+printf '#!/bin/sh\necho "bak $*" >>"%s/bakcalls"\ncase "$*" in "run works") exit 1 ;; esac\nexit 0\n' "$T" >"$T/stub/bak"; chmod +x "$T/stub/bak"
+printf '#!/bin/sh\nexit 0\n' >"$T/stub/systemd-detect-virt"; chmod +x "$T/stub/systemd-detect-virt"   # the HOST claims to be a VM
+: >"$T/calls"; : >"$T/bakcalls"
+PATH="$T/stub:$PATH" HOME="$T/h2" sh "$V/test-a2z.sh" "$T/a2z-out2" >"$T/vmhost.out" 2>&1; rc=$?
+{ [ "$rc" -ne 0 ] && grep -q 'virtual machine' "$T/vmhost.out" && [ ! -s "$T/bakcalls" ] && [ ! -s "$T/calls" ]; } && ok "host that is itself a VM: backup step refused, no bak/ssh/virsh call" || bad "VM-host guard (rc=$rc, bak calls=$(wc -l <"$T/bakcalls"))"
+printf '#!/bin/sh\nexit 1\n' >"$T/stub/systemd-detect-virt"   # a real host
+: >"$T/calls"; : >"$T/bakcalls"
+PATH="$T/stub:$PATH" HOME="$T/h2" sh "$V/test-a2z.sh" "$T/a2z-out3" >"$T/fb.out" 2>&1; rc=$?
+exp="bak run learnings
+bak run works
+bak run databases
+bak run history
+bak run home
+bak push
+bak status
+bak r2-size"
+[ "$(cat "$T/bakcalls")" = "$exp" ] && ok "fresh backup runs learnings works databases history home, then push, status, r2-size, in order" || bad "bak calls: $(tr '\n' ';' <"$T/bakcalls")"
+grep -q 'downloads' "$T/bakcalls" && bad "downloads was run" || ok "downloads never run"
+grep -q 'bak run works: refused/failed' "$T/fb.out" && ok "a failed set is logged and the step continues" || bad "failed set not tolerated"
+grep -q 'snapshot-revert' "$T/calls" && ok "after the backup step the run proceeds to the VM revert" || bad "run did not reach the revert"
+: >"$T/calls"; : >"$T/bakcalls"
+PATH="$T/stub:$PATH" HOME="$T/h2" A2Z_FRESH_BACKUP=0 sh "$V/test-a2z.sh" "$T/a2z-out4" >/dev/null 2>&1
+[ ! -s "$T/bakcalls" ] && ok "A2Z_FRESH_BACKUP=0 runs no bak command" || bad "bak called with the step disabled"
+
 # ---- 3. pty feeder -------------------------------------------------------------------------------------------------------
 if command -v python3 >/dev/null 2>&1; then
   F="python3 -I $V/pty-feed.py"
@@ -177,7 +206,7 @@ if command -v git >/dev/null 2>&1; then
   grep -q "^m${TAB}end${TAB}1\$" "$T/A.mf" && ok "manifest is complete (end marker)" || bad "manifest incomplete"
   grep -q 'SECRET-TOKEN' "$T/A.mf" && bad "manifest leaked remote credentials" || ok "remote URL userinfo stripped from the manifest"
   grep -q 'node_modules' "$T/A.mf" && bad "node_modules not excluded from the file list" || ok "dependency dirs excluded like restic's excludes.txt"
-  grep -q "^b${TAB}Works/p1/src/a.txt${TAB}6\$" "$T/A.mf" && ok "file list carries relative path + size" || bad "file entry missing"
+  grep -q "^b${TAB}Works/p1/src/a.txt${TAB}size=6;mtime=[0-9.]*\$" "$T/A.mf" && ok "file list carries relative path + size + mtime" || bad "file entry missing"
   grep -q "^a${TAB}Works/p1${TAB}remote=https://example.com/o/p1.git;" "$T/A.mf" && ok "repo row: stripped remote, branch, counts" || bad "repo row wrong: $(grep "^a${TAB}Works/p1" "$T/A.mf")"
   grep -q "^d${TAB}.config/foo${TAB}pkg/.config/foo\$" "$T/A.mf" && ok "stow link normalised to a path inside dotfiles" || bad "stow row wrong"
   PARITY_SKIP="e f g h" PARITY_ALLOW=/dev/null sh "$P" --compare "$T/A.mf" "$T/B.mf" "$T/o1" >"$T/o1.out" 2>&1; rc=$?
@@ -240,6 +269,35 @@ if command -v git >/dev/null 2>&1; then
   printf '#!/bin/sh\ncat >/dev/null\nprintf "m\\thome\\t/g\\n"\nexit 0\n' >"$T/stub2/ssh"
   PATH="$T/stub2:$PATH" HOME="$T/h8" PARITY_GUEST=x@y PARITY_SKIP="a b c d e f g h" sh "$P" "$T/o8" >"$T/o8.out" 2>&1; rc=$?
   { [ "$rc" -ne 0 ] && grep -q 'incomplete' "$T/o8.out"; } && ok "partial guest manifest (no end marker) -> FAIL" || bad "partial manifest not fatal (rc=$rc)"
+  # --- tolerances learned from the first live run: dependencies, venvs, dirty trees, files newer than the works backup
+  mf() { printf 'm\thome\t/x\n'; [ -z "${2:-}" ] || printf 'm\tworks_epoch\t%s\n' "$2"; cat "$1"; printf 'm\tend\t1\n'; }
+  printf 'g\tllvm\tinstalled\ng\tgone-pkg\tinstalled\ng\tzsh\tinstalled\ng\tlib32-foo\tinstalled\ng\tlib32-vulkan-radeon\tinstalled\n' >"$T/gh.raw"
+  printf 'g\tcurl\tinstalled\nq\tllvm\t1\nq\tcurl\t1\n' >"$T/gg.raw"
+  mf "$T/gh.raw" >"$T/gh2.mf"; mf "$T/gg.raw" >"$T/gg2.mf"
+  PARITY_SKIP="a b c d e f h" sh "$P" --compare "$T/gh2.mf" "$T/gg2.mf" "$T/o9" >/dev/null 2>&1; R=$T/o9/parity.txt
+  grep -q 'WARN  llvm: present as a dependency' "$R" && ok "package installed only as a dependency -> WARN, not FAIL" || bad "dependency not WARN: $(grep llvm "$R")"
+  grep -q 'FAIL  gone-pkg: missing on guest' "$R" && ok "package truly absent on the guest still FAILs" || bad "absent package not FAIL"
+  grep -q 'ALLOW zsh' "$R" && ok "zsh is on the allow list" || bad "zsh not allowed"
+  grep -q 'FAIL  lib32-foo' "$R" && grep -q 'ALLOW lib32-vulkan-radeon' "$R" && ok "unrelated lib32-foo still FAILs next to the allowed lib32-vulkan-radeon" || bad "lib32 narrowness"
+  # venv dirs ignored; mtime vs the works snapshot decides WARN or FAIL
+  printf 'b\tWorks/x/.venv-workers/lib/a.py\tsize=5;mtime=100.5\nb\tWorks/x/venv/b.py\tsize=5;mtime=100.5\nb\tWorks/new.txt\tsize=5;mtime=2000.1\nb\tWorks/old.txt\tsize=5;mtime=500.9\nb\tWorks/grew.txt\tsize=9;mtime=3000.0\nb\tWorks/same.txt\tsize=1;mtime=1.0\n' >"$T/bh.raw"
+  printf 'b\tWorks/grew.txt\tsize=4;mtime=1.0\nb\tWorks/same.txt\tsize=1;mtime=9999.0\n' >"$T/bg.raw"
+  mf "$T/bh.raw" 1000 >"$T/bh.mf"; mf "$T/bg.raw" "" >"$T/bg.mf"
+  PARITY_SKIP="a c d e f g h" PARITY_ALLOW=/dev/null sh "$P" --compare "$T/bh.mf" "$T/bg.mf" "$T/o10" >/dev/null 2>&1; rc=$?; R=$T/o10/parity.txt
+  grep -q 'venv' "$R" && bad ".venv/venv files still compared" || ok ".venv-* and venv dirs are excluded from the file comparison"
+  grep -q 'WARN  Works/new.txt: newer than the last works backup' "$R" && ok "host file newer than the works snapshot -> WARN" || bad "newer file not WARN"
+  grep -q 'FAIL  Works/old.txt: missing on guest' "$R" && ok "missing file older than the snapshot -> FAIL" || bad "old missing file not FAIL"
+  grep -q 'WARN  Works/grew.txt: changed after the last works backup' "$R" && ok "size change on a file newer than the snapshot -> WARN" || bad "newer changed file not WARN"
+  grep -q 'same.txt' "$R" && bad "equal sizes with different mtimes were reported" || ok "mtime alone is never a difference"
+  [ "$rc" -ne 0 ] && ok "the old missing file keeps the run FAILed" || bad "run passed despite an old missing file"
+  # repos: a dirty-count difference alone is WARN (rc 0); branch / remote / .git differences are FAIL
+  printf 'a\tWorks/r\tremote=https://e/x.git;branch=main;git=1;dirty=3;unpushed=0\n' >"$T/rh.raw"
+  printf 'a\tWorks/r\tremote=https://e/x.git;branch=main;git=1;dirty=0;unpushed=0\n' >"$T/rg.raw"
+  mf "$T/rh.raw" "" >"$T/rh.mf"; mf "$T/rg.raw" "" >"$T/rg.mf"
+  PARITY_SKIP="b c d e f g h" PARITY_ALLOW=/dev/null sh "$P" --compare "$T/rh.mf" "$T/rg.mf" "$T/o11" >"$T/o11.out" 2>&1; rc=$?
+  { [ "$rc" -eq 0 ] && grep -q 'WARN  Works/r: dirty differs' "$T/o11/parity.txt"; } && ok "dirty-only repo difference -> WARN, run passes" || bad "dirty-only (rc=$rc)"
+  sed 's/branch=main/branch=dev/' "$T/rg.raw" >"$T/rg2.raw"; mf "$T/rg2.raw" "" >"$T/rg2.mf"
+  PARITY_SKIP="b c d e f g h" PARITY_ALLOW=/dev/null sh "$P" --compare "$T/rh.mf" "$T/rg2.mf" "$T/o12" >/dev/null 2>&1 && bad "branch difference passed" || ok "differing HEAD branch -> FAIL"
   # PARITY_SKIP shows as SKIP
   grep -q '^SKIP  e ' "$T/o1.out" && ok "PARITY_SKIP sections print as SKIP" || bad "no SKIP line"
 else skip "git missing: parity tests"; fi

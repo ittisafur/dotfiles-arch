@@ -3,6 +3,9 @@
 #
 #   install/vm/test-a2z.sh [outdir]          (default /tmp/a2z-out)
 #
+#   0. (default on, A2Z_FRESH_BACKUP=0 disables) on the HOST: `bak run` learnings works databases history home (each tolerant), then
+#      `bak push`, printing sizes and `bak r2-size`: the clone then starts from a fresh backup. `downloads` is never run here.
+#      Refused when the host is itself a VM. A2Z_BACKUP_SETS overrides the list.
 #   1. revert SNAPSHOT (default fresh-spice) --running, wait for ssh, set guest clock + timezone (guest-tz.sh)
 #   2. copy ONLY the bearer ~/.tokens/.boot into the guest (mode 600, over ssh stdin, never argv)
 #   3. run `curl -fsSL https://boot.levantarlabs.com | sh` in the guest over `ssh -tt`, driven by pty-feed.py: it types the
@@ -50,6 +53,7 @@ if [ "${A2Z_DRY_RUN:-0}" = 1 ]; then
   cat <<EOF
 A2Z DRY RUN (no virsh, no ssh, nothing is read or written on the VM)
   vm=$VM user=$VM_USER snapshot=$SNAP out=$OUT timeout=${TMO}s poll=${POLL}s
+  0. $( [ "${A2Z_FRESH_BACKUP:-1}" = 0 ] && echo "fresh backup: DISABLED (A2Z_FRESH_BACKUP=0)" || echo "fresh backup on the HOST (refused if the host is a VM): bak run ${A2Z_BACKUP_SETS:-learnings works databases history home} (each tolerant; never downloads), bak push, then bak status + bak r2-size" )
   1. virsh snapshot-revert $VM $SNAP --running; wait for an IPv4 + ssh; guest-tz.sh (clock + timezone)
   2. guard: the guest must be a VM (systemd-detect-virt); refuse if BACKUP_PUSH_IN_VM / FIRST_BACKUP_IN_VM is set here
   3. copy the bearer $BEARER ($(fileinfo "$BEARER")) to the guest ~/.tokens/.boot (dir 700, file 600) over ssh stdin
@@ -75,6 +79,22 @@ cat <<'EOF'
 REMINDER: this VM carries the real restored R2 keys. Never use the Omarchy shutdown menu inside it (it runs `bak push`).
           This script only ever stops the VM with `virsh shutdown` (A2Z_SHUTDOWN=1).
 EOF
+
+# ---- 0. fresh backup on the HOST -------------------------------------------------------------------------------------
+if [ "${A2Z_FRESH_BACKUP:-1}" != 0 ]; then
+  if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet; then
+    die "the host is itself a virtual machine: refusing to back up and push from it (A2Z_FRESH_BACKUP=0 to skip the step)" 6
+  fi
+  command -v bak >/dev/null 2>&1 || die "bak not found: cannot refresh the backup the clone restores from (A2Z_FRESH_BACKUP=0 to skip)" 6
+  log "fresh backup on the host: ${A2Z_BACKUP_SETS:-learnings works databases history home}"
+  for _set in ${A2Z_BACKUP_SETS:-learnings works databases history home}; do
+    case $_set in downloads) log "skip: downloads needs 'bak downloads-accept'"; continue ;; esac
+    if bak run "$_set" >>"$OUT/fresh-backup.log" 2>&1; then log "  bak run $_set: ok"; else log "  bak run $_set: refused/failed (rc=$?), continuing (see $OUT/fresh-backup.log)"; fi
+  done
+  bak push >>"$OUT/fresh-backup.log" 2>&1 || die "bak push failed: the clone would restore from a stale R2 backup (see $OUT/fresh-backup.log)" 7
+  log "bak push: ok"
+  { bak status 2>&1 | grep -E '^  (learnings|works|databases|history|home|tabs|browsers|media):|last successful push|R2:|local repository' || true; echo "--- bak r2-size"; bak r2-size 2>&1 || true; } | tee -a "$OUT/fresh-backup.log" | sed 's/^/  /'
+fi
 
 GUEST=''
 gssh() { ssh $SSHO "$GUEST" "$@"; }

@@ -55,6 +55,8 @@ build_excludes() {
       *) POS_EXPR="$POS_EXPR${POS_EXPR:+ -o }-name $_l" ;;
     esac
   done <"$_ex"
+  # virtualenvs are dependency dirs too (.venv, .venv-workers, venv ...): regenerable, never the same bytes on a clone
+  POS_EXPR="$POS_EXPR${POS_EXPR:+ -o }-name .venv* -o -name venv"
   return 0
 }
 
@@ -95,9 +97,9 @@ sec_b() {
   set -f   # the expressions carry literal globs for find
   # shellcheck disable=SC2086
   if [ -n "$NEG_EXPR" ]; then
-    (cd "$HOME" && find $_roots -name .git -prune -o ! \( $NEG_EXPR \) \( $POS_EXPR \) -prune -o -type f -printf '%p\t%s\n' 2>/dev/null)
+    (cd "$HOME" && find $_roots -name .git -prune -o ! \( $NEG_EXPR \) \( $POS_EXPR \) -prune -o -type f -printf '%p\tsize=%s;mtime=%T@\n' 2>/dev/null)
   else
-    (cd "$HOME" && find $_roots -name .git -prune -o \( $POS_EXPR \) -prune -o -type f -printf '%p\t%s\n' 2>/dev/null)
+    (cd "$HOME" && find $_roots -name .git -prune -o \( $POS_EXPR \) -prune -o -type f -printf '%p\tsize=%s;mtime=%T@\n' 2>/dev/null)
   fi | to_sec b
   set +f
 }
@@ -144,6 +146,8 @@ sec_f() {
 sec_g() {
   have pacman || { note_err g '' 'pacman not installed'; return 0; }
   pacman -Qqe 2>/dev/null </dev/null | awk '{ print $1 "\tinstalled" }' | to_sec g
+  # every installed package (explicit or dependency): lets the compare tell "present as a dependency" from "absent"
+  pacman -Qq 2>/dev/null </dev/null | awk '{ print $1 "\t1" }' | to_sec q
 }
 
 DOCKER=
@@ -173,8 +177,21 @@ sec_h() {
   else note_err h my 'mysql97 not running'; fi
 }
 
+# Time of the newest local `works` snapshot (host only; the guest has no local repo). Local filesystem repo, read-only
+# (--no-lock), never the remote. Files newer than this cannot be on a clone restored from it.
+works_epoch() {
+  have restic || return 0
+  _repo=${BAK_LOCAL_REPO:-${BAK_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/bak}/local}; _pw=${BAK_TOKENS_DIR:-$HOME/.tokens}/.restic_password
+  [ -d "$_repo" ] && [ -r "$_pw" ] || return 0
+  _j=$(RESTIC_REPOSITORY=$_repo RESTIC_PASSWORD_FILE=$_pw restic snapshots --no-lock --tag works --latest 1 --json 2>/dev/null </dev/null)
+  _t=$(printf '%s' "$_j" | sed -n 's/.*"time":"\([^"]*\)".*/\1/p' | head -n 1)
+  [ -n "$_t" ] && date -d "$_t" +%s 2>/dev/null
+  return 0
+}
+
 manifest() {
   exec </dev/null   # when fed by `sh -s`, the script itself is stdin: nothing below may read it
+  if ! { skipped a && skipped b; }; then _we=$(works_epoch); [ -z "$_we" ] || emit m works_epoch "$_we"; fi
   emit m user "$(id -un)"; emit m home "$HOME"; emit m at "$(date -u +%FT%TZ)"
   for _s in a b c d e f g h; do
     skipped "$_s" && continue
@@ -194,31 +211,47 @@ g|packages
 h|databases'
 
 # stdin: key<TAB>hostval<TAB>guestval (joined, @@NONE@@ = absent). Emits TOTAL then LEVEL<TAB>key<TAB>reason.
-cmp_awk() { # $1 section, $2 allow file
-  awk -F'\t' -v sec="$1" -v allow="$2" '
+cmp_awk() { # $1 section, $2 allow file, $3 works snapshot epoch (0 = unknown), $4 file with the guest's installed packages (section g)
+  awk -F'\t' -v sec="$1" -v allow="$2" -v wepoch="${3:-0}" -v qfile="${4:-/dev/null}" '
   function glob2re(g,   i,c,r) { r="^"; for (i=1;i<=length(g);i++) { c=substr(g,i,1)
       if (c=="*") r=r ".*"; else if (c=="?") r=r "."; else if (index("\\.^$+(){}|[]",c)) r=r "\\" c; else r=r c } return r "$" }
   function allowed(k,   i) { for (i=1;i<=na;i++) if (k ~ re[i]) return 1; return 0 }
   function out(l,k,r) { if (l!="PASS" && allowed(k)) l="ALLOW"; print l "\t" k "\t" r }
   function skipkey(k,   p) { for (p in herr) if (p=="" || index(k,p ":")==1) return 1; for (p in gerr) if (p=="" || index(k,p ":")==1) return 1; return 0 }
+  function bsize(s) { return (index(s,"size=")==1) ? field(s,"size") : s }          # b rows: "size=N;mtime=E" (older manifests: just N)
+  function bmtime(s) { return (index(s,"size=")==1) ? field(s,"mtime")+0 : 0 }
+  function newer(s) { return (wepoch+0 > 0 && bmtime(s) > wepoch+0) }
+  function venv(k) { return (k ~ /(^|\/)\.venv[^\/]*(\/|$)/ || k ~ /(^|\/)venv(\/|$)/) }
   function field(s,name,   n,a,i) { n=split(s,a,";"); for (i=1;i<=n;i++) if (index(a[i],name "=")==1) return substr(a[i],length(name)+2); return "?" }
   BEGIN { N="@@NONE@@"
+    while ((getline q < qfile) > 0) { split(q,qa,"\t"); Q[qa[1]]=1; nq++ }
     while ((getline l < allow) > 0) { sub(/[ \t]*#.*/,"",l); if (l ~ /^[ \t]*$/) continue; split(l,p,/[ \t]+/); if (p[1]==sec) re[++na]=glob2re(p[2]) } }
   { n++; K[n]=$1; H[n]=$2; G[n]=$3 }
   END {
     for (i=1;i<=n;i++) if (K[i] ~ /^!ERR:/) { pf=substr(K[i],6); if (H[i]!=N) herr[pf]=H[i]; if (G[i]!=N) gerr[pf]=G[i] }
-    tot=0; for (i=1;i<=n;i++) if (K[i] !~ /^!ERR:/ && !skipkey(K[i])) tot++
+    tot=0; for (i=1;i<=n;i++) if (K[i] !~ /^!ERR:/ && !skipkey(K[i]) && !(sec=="b" && venv(K[i]))) tot++
     print "TOTAL\t" tot "\t"
     for (p in herr) print "WARN\t(probe)\ton host: " herr[p]
     for (p in gerr) print "WARN\t(probe)\ton guest: " gerr[p]
     for (i=1;i<=n;i++) { k=K[i]; h=H[i]; g=G[i]
       if (k ~ /^!ERR:/ || skipkey(k)) continue
+      if (sec=="b" && venv(k)) continue
       if (h==N) { out("WARN",k,(sec=="a"?"extra repo only on guest":"only on guest")); continue }
-      if (g==N) { out("FAIL",k,(sec=="a"?"repo missing on guest (dir not restored, or no .git)":(sec=="d"?"stow link missing on guest":"missing on guest"))); continue }
+      if (g==N) {
+        if (sec=="g" && (k in Q)) out("WARN",k,"present as a dependency on the guest (installed, not explicitly)")
+        else if (sec=="g" && nq==0) out("FAIL",k,"missing on guest (guest manifest has no installed-package list, so dependencies cannot be told apart)")
+        else if (sec=="b" && newer(h)) out("WARN",k,"newer than the last works backup (host mtime after the snapshot)")
+        else out("FAIL",k,(sec=="a"?"repo missing on guest (dir not restored, or no .git)":(sec=="d"?"stow link missing on guest":"missing on guest")))
+        continue }
+      if (sec=="b") { if (bsize(h)==bsize(g)) continue
+        if (newer(h)) out("WARN",k,"changed after the last works backup (size host=" bsize(h) " guest=" bsize(g) ")")
+        else out("FAIL",k,"size differs (host=" bsize(h) " guest=" bsize(g) " bytes)")
+        continue }
       if (h==g) { if (sec=="a" && field(h,"remote")=="-") out("WARN",k,"no remote configured (unpushed cannot be verified)"); continue }
       if (sec=="a") { split("remote branch git dirty unpushed",F," ")
-        for (j=1;j<=5;j++) { a=field(h,F[j]); b=field(g,F[j]); if (a!=b) out("FAIL",k,F[j] " differs (host=" a " guest=" b ")") } }
-      else if (sec=="b") out("FAIL",k,"size differs (host=" h " guest=" g " bytes)")
+        for (j=1;j<=5;j++) { a=field(h,F[j]); b=field(g,F[j])
+          if (a!=b) { if (F[j]=="dirty") out("WARN",k,"dirty differs (host=" a " guest=" b "): working-tree changes made after the last works backup are expected")
+                      else out("FAIL",k,F[j] " differs (host=" a " guest=" b ")") } } }
       else if (sec=="d") out("FAIL",k,"link target differs (host=" h " guest=" g ")")
       else if (sec=="e") out("WARN",k,"version differs (host=" h " guest=" g ")")
       else if (sec=="h") out("FAIL",k,"table count differs (host " h ", guest " g ")")
@@ -236,6 +269,7 @@ compare() { # host.mf guest.mf outdir
   _w=$(mktemp -d "${TMPDIR:-/tmp}/parity.XXXXXX") || return 2
   _rep=$_out/parity.txt; : >"$_rep"
   _nfail=0; _nwarn=0
+  _we=$(awk -F'\t' '$1=="m"&&$2=="works_epoch"{print $3; exit}' "$_hm"); _we=${_we:-0}
   : >"$_w/screen"
   p() { printf '%s\n' "$*" >>"$_rep"; printf '%s\n' "$*" >>"$_w/screen"; }
   # manifests must be complete, or every "missing" below would be noise
@@ -247,11 +281,13 @@ compare() { # host.mf guest.mf outdir
   done
   p "parity  host=$(awk -F'\t' '$1=="m"&&$2=="home"{print $3}' "$_hm")  guest=$(awk -F'\t' '$1=="m"&&$2=="home"{print $3}' "$_gm")  at=$(date -u +%FT%TZ)"
   p "paths are compared relative to each HOME; allow list: ${_allow}"
+  if [ "$_we" -gt 0 ] 2>/dev/null; then p "last local works backup: $(date -d "@$_we" '+%F %T') (host files newer than this are WARN, not FAIL)"; else p "last local works backup: unknown (no mtime tolerance for files)"; fi
   printf '%s\n' "$SEC_NAMES" >"$_w/names"
   while IFS='|' read -r _s _n; do
     if skipped "$_s"; then p "SKIP  $_s  $_n  (PARITY_SKIP)"; continue; fi
     section_of "$_hm" "$_s" >"$_w/h"; section_of "$_gm" "$_s" >"$_w/g"
-    LC_ALL=C join -t "$TAB" -a1 -a2 -e '@@NONE@@' -o 0,1.2,2.2 "$_w/h" "$_w/g" | cmp_awk "$_s" "$_allow" >"$_w/res"
+    section_of "$_gm" q >"$_w/q"
+    LC_ALL=C join -t "$TAB" -a1 -a2 -e '@@NONE@@' -o 0,1.2,2.2 "$_w/h" "$_w/g" | cmp_awk "$_s" "$_allow" "$_we" "$_w/q" >"$_w/res"
     _tot=$(awk -F'\t' '$1=="TOTAL"{print $2}' "$_w/res")
     _f=$(grep -c '^FAIL	' "$_w/res"); _wn=$(grep -c '^WARN	' "$_w/res"); _al=$(grep -c '^ALLOW	' "$_w/res")
     if [ "$_f" -gt 0 ]; then _st=FAIL; elif [ "$_wn" -gt 0 ]; then _st=WARN; else _st=PASS; fi

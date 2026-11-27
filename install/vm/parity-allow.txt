@@ -40,3 +40,7 @@ d .config/systemd/user/*.wants/bak-push.timer          # enable symlinks of the 
 d .config/systemd/user/*.wants/bak-shutdown-push.service
 d .zshrc_*                 # host-only: leftover dated backup symlink from an old stow adoption
 
+
+# --- more by-design items (2026-11-27 first live run) ------------------------------------------------------
+g zsh                      # the installer is bash-only by design; zsh is a host leftover
+b Documents/.~lock.*       # LibreOffice lock files: transient, never meaningful on a clone
