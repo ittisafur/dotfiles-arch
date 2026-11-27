@@ -1,0 +1,42 @@
+# By-design host/guest differences for install/vm/clone-parity.sh.  Format: <section> <glob on the key>   # reason
+# Sections: a repos, b files, c names, d stow links, e mise, f user units, g packages, h databases.
+# Keep it small: every line here hides a real difference from the parity table (it prints as ALLOW, never FAIL).
+
+# --- g: packages -------------------------------------------------------------------------------------------
+# hardware / firmware / GPU stack: the host is AMD + a local GPU, the guest is a virtio VM. EXACT package names only (no
+# lib32-* / vulkan-* / qemu-* wildcards): an unrelated difference must still FAIL.
+g vulkan-radeon        # GPU driver of the host (AMD); the guest has no passthrough GPU
+g lib32-vulkan-radeon  # its 32-bit half, only there for steam
+g linux-firmware       # firmware bundle: the guest installs a different split
+g amd-ucode            # CPU microcode of the host's CPU vendor
+g intel-ucode          # microcode of whichever CPU vendor the machine has
+g steam                # gaming: needs real GPU, skipped in the VM
+# the VM test rig itself (guest-only) and the host's hypervisor stack (host-only)
+g qemu-desktop         # host-only hypervisor stack, exactly the packages seen on the host
+g qemu-user-static-binfmt
+g virt-install
+g virt-manager
+g edk2-ovmf
+g qemu-guest-agent     # VM-only: libvirt channel / clock sync
+g spice-vdagent        # VM-only: Spice clipboard
+g openssh              # guest-only: sshd for the rig
+g libvirt
+g dnsmasq
+
+# --- f: user units -----------------------------------------------------------------------------------------
+f bak-push.timer           # a VM never pushes to the real remote (93-backup.sh, BACKUP_PUSH_IN_VM unset)
+f bak-shutdown-push.service
+f bak-push.service
+
+# --- c: names ----------------------------------------------------------------------------------------------
+c ssh:authorized_keys      # the guest carries the rig's key, the host its own
+c ssh:known_hosts*         # per-machine host keys seen
+c tokens:.vm               # host-only: bundle passphrase file for this rig (the VM must not hold it)
+c tokens:.vm_golden_password   # host-only: login password of the golden VM
+
+# --- d: stow links -----------------------------------------------------------------------------------------
+d *__pycache__*            # byte-code written into the stowed source tree by whichever machine ran the tool
+d .config/systemd/user/*.wants/bak-push.timer          # enable symlinks of the units allowed under f
+d .config/systemd/user/*.wants/bak-shutdown-push.service
+d .zshrc_*                 # host-only: leftover dated backup symlink from an old stow adoption
+

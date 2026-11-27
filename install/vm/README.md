@@ -49,7 +49,12 @@ install/vm/create-golden.sh         # virt-install Spice + vdagent/qemu-ga chann
 #   Clipboard is bidirectional only via virt-manager's Spice console (not VNC). Host `ssh tester@…` also shares the host clipboard.
 #   (pubkeys are public: type/paste them in the guest or `ssh-copy-id`; they never go through R2 or the secrets bundle.
 #    The guest login password lives only in ~/.tokens/.vm_golden_password (owner-only); the VM never changes it.)
-virsh -c qemu:///system snapshot-create-as omarchy-golden fresh --live      # snapshot while RUNNING (no LUKS prompt on revert)
+# Snapshots: the firmware blocks INTERNAL live (memory) snapshots, so the golden VM has two (`virsh snapshot-list omarchy-golden --tree`):
+#   `fresh`        OFFLINE (state shutoff, internal disk snapshot): reverts to a powered-off VM, `--running` boots it
+#   `fresh-spice`  child of `fresh`, EXTERNAL memory+disk snapshot of the running desktop with the Spice/qemu-ga channels up
+#                  (reverts straight into the logged-in session; this is the test-a2z.sh default)
+#   re-create:  VM off -> `snapshot-create-as omarchy-golden fresh`;  VM on -> `snapshot-create-as omarchy-golden fresh-spice --diskspec vda,snapshot=external --memspec snapshot=external`
+#   (never `--live` for an internal snapshot: it is refused)
 
 GOLDEN=omarchy-golden VM_USER=tester install/vm/test-golden.sh              # revert -> ssh -> main.sh + test.sh
 # After a one-liner with BACKUP_ADOPT (browsers/tabs/keyring), on the guest:
@@ -59,9 +64,60 @@ sh install/vm/check-browser-restore.sh /tmp/browser-restore-out   # RESULT=pass|
 #   reverts `fresh`, prints credential paths, opens virt-manager console + web login
 install/vm/run-golden-migration-e2e.sh /tmp/golden-migration-e2e
 #   after the one-liner it also reads the guest's installer log and writes <outdir>/tier1.seconds (target TIER1_MAX_SECONDS=600) plus the 5 slowest modules.
+#   RESULT=pass needs all of: check-browser-restore, guest tier2.status state=done with an empty failed= list, clone-parity.sh.
 #   All Tier 3 scripts take SNAPSHOT=<name> (default `fresh`), e.g. SNAPSHOT=fresh-spice for the Spice/clipboard snapshot.
 #   then ONELINER_DONE=1 NO_REVERT=1 … after you finish the one-liner inside the guest
 ```
+
+### A to Z, unattended: `test-a2z.sh`
+
+```sh
+install/vm/test-a2z.sh [outdir]         # default /tmp/a2z-out; A2Z_DRY_RUN=1 prints the plan and touches nothing
+```
+
+Reverts `SNAPSHOT` (default `fresh-spice`) `--running`, sets the guest clock/timezone, copies **only** the bearer
+`~/.tokens/.boot` into the guest (mode 600 over ssh stdin), then runs the real `curl -fsSL https://boot.levantarlabs.com | sh`
+through `ssh -tt` driven by `pty-feed.py`: it types the bundle passphrase at the age prompt (and the guest sudo password if
+sudo ever asks; the guest has NOPASSWD, so normally never) and aborts if an authenticator-code prompt shows up (the bearer
+replaces it). It then polls `guest-status.sh` until `tier2.status` is `done|failed` and no `bak adopt-*.status` is
+`starting|running` (a status whose status+log files are quiet for 30 min, or whose pid is dead, counts as *stuck*, not as pending
+forever), runs `TEST_TIER=all install/test.sh` on the guest and `clone-parity.sh`, and writes
+`outdir/{tier1.seconds, main.rc-equivalent, test.out, test.rc, parity.txt, tier2.status, adopt.status, oneliner.log, summary.txt}`.
+The last line is `PASS` only if tier 1 <= `TIER1_MAX_SECONDS` (600), tier 2 is `done` with an empty `failed=` list (by-design modules go in
+`A2Z_ALLOW_FAILED="mod ..."`, default none), no adopt is failed or stuck, `test.sh` rc is 0, parity rc is 0 and the
+guest cannot push (rule in `a2z-verdict.sh`) (no `bak-push.timer`/`bak-shutdown-push.service` enabled). The bearer (and any passphrase file) is always deleted from
+the guest on exit. Knobs: `A2Z_TIMEOUT` (5400 s), `A2Z_POLL`, `A2Z_SHUTDOWN=1` (`virsh shutdown` at the end; never destroy),
+`A2Z_USE_PASSPHRASE_FILE=1` (instead of relying on the pty: copy the passphrase to a 0600 file in the guest and set
+`BOOT_PASSPHRASE_FILE` for the one-liner; shredded afterwards; the pty answer stays as a fallback for an installer without it),
+`PARITY_SKIP`, `NO_REVERT=1`.
+
+**Passphrase convention.** The secrets-bundle passphrase lives in `~/.tokens/.vm` on the host (the sudo/login password of the guest
+in `~/.tokens/.vm_golden_password`). Scripts read those files; they are never echoed, never in argv or the environment, and
+`pty-feed.py` replaces every occurrence with `***` in what it prints and logs (including a tty echo or a value split across reads).
+`~/.tokens/.boot` (the bearer) is the only token copied into the guest before the restore; the VM must never use the Omarchy
+shutdown menu (it runs `bak push` with the restored real R2 keys): stop it with `virsh shutdown`.
+
+### Clone parity: `clone-parity.sh`
+
+```sh
+install/vm/clone-parity.sh [outdir]     # host vs guest; PARITY_GUEST=user@ip or the golden VM via virsh
+install/vm/clone-parity.sh --manifest   # one machine's manifest (what runs on both sides; ssh feeds it via `sh -s`)
+install/vm/clone-parity.sh --compare HOST.mf GUEST.mf [outdir]
+```
+
+Builds the same manifest on both machines (names, counts and sizes only; paths relative to each `$HOME`, remote URLs stripped of
+credentials, no file contents or DB rows) and diffs it into a PASS/FAIL/WARN table with one reason per difference
+(`outdir/parity.txt` has everything; the screen caps each section at `PARITY_MAX_LINES`=25). Exit 1 on any FAIL.
+Sections: **a** git repos under `~/Works ~/Projects` (remote, branch, `.git`, dirty and unpushed counts; WARN when no remote),
+**b** file path+size under `~/Works ~/Projects ~/Documents` minus the `restic/.config/backup/excludes.txt` patterns and `.git`,
+**c** `.env*` names, `~/.tokens`, `~/.ssh`, `~/.cloudflared` names, **d** stow links into `~/dotfiles`, **e** `mise ls --current`,
+**f** enabled user units, **g** `pacman -Qqe`, **h** postgres18/mysql97 database names and table counts (`docker exec`, root password
+stays inside the container). Skip sections with `PARITY_SKIP="a b"`; a missing tool is a WARN, not a crash.
+By-design differences (hardware/ucode/vulkan, steam, the VM rig's sshd/qemu-guest-agent/spice-vdagent, the push timers a VM must not
+have, host-only passphrase files) are listed in `parity-allow.txt` (`<section> <glob>  # reason`) and print as ALLOW.
+
+`wait-golden-install-and-cert.sh` no longer waits on `bak status` (a VM has no local snapshots and never pushes, so it never exits 0);
+it waits on `guest-status.sh` (tier 2 final + adopts not pending, stuck ones reported) and then runs the e2e cert.
 
 `create-golden.sh` / `setup-host.sh` default to `$HOME/Downloads/omarchy.iso`. The verified ISO (`omarchy-4.5.0-x86.iso`, GPG-checked against `omarchy-keyring`) lives only in the libvirt pool `default`; to re-create the VM use `OMARCHY_ISO=/var/lib/libvirt/images/omarchy-4.5.0-x86.iso` or download a fresh one and verify it with the `.sig`.
 
@@ -75,7 +131,7 @@ install/vm/run-golden-migration-e2e.sh /tmp/golden-migration-e2e
   packages), AUR apps (`upwork`, `toptracker`, `electron36-bin`, OpenBangla), Trello/Slack/Postman webapps, default terminal,
   and `repos` (private clones with a dummy token). Tier 1 additionally has no Docker daemon or systemd.
 - Bugs this rig found: `91-mysql.sh` skipped installing the MySQL client because the stowed `~/.local/bin/mysql` wrapper
-  satisfied `command -v mysql` (fixed); `85-claude-mem.sh` needed `unzip` for bun (fixed); `main.sh` exit-code capture
-  breaks under `set -e` when any module fails (reported, see below).
-- `main.sh` fix (not applied here): replace the wrapper line with
+  satisfied `command -v mysql` (fixed); the retired claude-mem installer module needed `unzip` for bun (fixed, module since
+  removed); `main.sh` exit-code capture broke under `set -e` when any module failed (fixed, see below).
+- `main.sh` fix (applied, `install/main.sh:57`): the wrapper line is
   `{ BOOTSTRAP_LOGGING=1 BOOTSTRAP_LOG="$BOOTSTRAP_LOG" sh "$0" "$@" && echo 0 >"$_rcf" || echo $? >"$_rcf"; } 2>&1 | tee "$BOOTSTRAP_LOG"`.

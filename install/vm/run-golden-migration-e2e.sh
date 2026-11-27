@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Golden-VM migration certification: revert to snapshot `${SNAPSHOT:-fresh}`, wait for SSH, optionally
 # remind the operator to run the OTP one-liner with BACKUP_ADOPT, then run
-# install/vm/check-browser-restore.sh on the guest over SSH.
+# install/vm/check-browser-restore.sh on the guest over SSH, read the guest's tier2.status (state=done, no failed= modules)
+# and run install/vm/clone-parity.sh against the host. RESULT=pass only when all three pass.
 #
 # The one-liner cannot be automated (OTP / backup phrase). Run it inside the guest
 # before step 3, or use ONELINER_DONE=1 after you have already completed it.
@@ -95,9 +96,29 @@ log "running check-browser-restore.sh on guest"
 cp -f "$OUT/guest-check.out" "$OUT/browser-restore-report.txt" 2>/dev/null || true
 cat "$OUT/guest-check.out" | tee -a "$OUT/run.log"
 
-if grep -q '^RESULT=pass' "$OUT/guest-check.out" 2>/dev/null; then
+PASS_ALL=1
+if grep -q '^RESULT=pass' "$OUT/guest-check.out" 2>/dev/null; then log "check-browser-restore: pass"; else log "check-browser-restore: FAIL (see $OUT/guest-check.out)"; PASS_ALL=0; fi
+
+# Tier 2: the installer's own verdict. A module in failed= means the one-liner left something broken (main.sh's exit code is
+# not what we look at: it is lost behind the detached tier-2 unit; tier2.status is the record).
+"${SSH[@]}" 'cat "${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/tier2.status" 2>/dev/null' >"$OUT/tier2.status" 2>/dev/null || true
+T2STATE=$(sed -n 's/^state=//p' "$OUT/tier2.status" | head -n 1); T2FAILED=$(sed -n 's/^failed=//p' "$OUT/tier2.status" | head -n 1)
+PDFAILED=$(sed -n 's/^project_deps_failed=//p' "$OUT/tier2.status" | head -n 1)
+log "tier2: state=${T2STATE:-absent} failed=[${T2FAILED}] project_deps_failed=[${PDFAILED}]"
+if [ "$T2STATE" = done ] && [ -z "$T2FAILED" ]; then log "tier2: pass"; else log "tier2: FAIL (state=${T2STATE:-absent}, failed modules: ${T2FAILED:-none})"; PASS_ALL=0; fi
+
+# Clone parity: host vs guest manifests (repos, files, secrets names, stow links, tools, units, packages, databases).
+log "running clone-parity.sh (host vs guest)"
+if PARITY_GUEST="${VM_USER}@${IP}" sh "$HERE/clone-parity.sh" "$OUT" >"$OUT/parity.out" 2>&1; then
+  log "clone-parity: pass"
+else
+  log "clone-parity: FAIL (see $OUT/parity.txt)"; PASS_ALL=0
+fi
+{ grep -E "^(PASS|FAIL|WARN|SKIP|RESULT)" "$OUT/parity.out" || true; } | tee -a "$OUT/run.log"
+
+if [ "$PASS_ALL" = 1 ]; then
   log "RESULT=pass"
   exit 0
 fi
-log "RESULT=fail (see $OUT/guest-check.out)"
+log "RESULT=fail (browser restore, tier 2 and clone parity must all pass; details above)"
 exit 1
