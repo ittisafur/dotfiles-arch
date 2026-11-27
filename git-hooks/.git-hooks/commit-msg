@@ -1,0 +1,5 @@
+#!/bin/sh
+# Strip Cursor agent attribution trailers Cursor injects via --trailer.
+tmp=$(mktemp) || exit 0
+grep -viE '^(Co-authored-by:[[:space:]]*Cursor[[:space:]]*<cursoragent@cursor\.com>|Made-with:[[:space:]]*Cursor)[[:space:]]*$' "$1" >"$tmp"
+mv "$tmp" "$1"

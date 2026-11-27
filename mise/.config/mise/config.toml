@@ -1,16 +1,13 @@
 [tools]
 bun = "latest"
-claude = "latest"
-codex = "latest"
-# gcloud: install via AUR google-cloud-cli (mise vfox plugin is flaky)
-gh = "latest"
 go = "latest"
 java = "latest"
+just = "latest"
 kubectl = "latest"
 node = "24"
 pandoc = "latest"
 pnpm = "latest"
-# Keep minor pin; avoid freethreaded builds (missing lib/ on older mise).
+# Keep the minor pin; avoid freethreaded builds (missing lib/ on older mise).
 python = "3.13"
 railway = "latest"
 rust = "latest"
@@ -19,10 +16,8 @@ terraform = "latest"
 tmux = "latest"
 usage = "latest"
 uv = "latest"
-# vercel npm backend needs node on PATH first; install after node.
+# vercel's npm backend needs node on PATH first; install after node.
 vercel = "latest"
-wrangler = "latest"
+wrangler = { version = "latest", allow_builds = ["esbuild", "sharp", "workerd"] }
 
-[settings]
-# Prefer non-freethreaded python-build-standalone (fixes "missing lib directory").
-python.precompiled_flavor = "install_only_stripped"
+[settings.upgrade]

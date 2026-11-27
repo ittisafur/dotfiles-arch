@@ -30,6 +30,54 @@ git_identity_check() {
   return 0
 }
 
+# git_hooks_check: the effective core.hooksPath (set by dotfiles.gitconfig: ~/.git-hooks, stow package
+# git-hooks) must be a directory of executable hooks, and the git-lfs hooks/filter in it need git-lfs.
+# Warn-only: returns 0 always (a missing git-lfs would make every push/checkout hook exit 2).
+git_hooks_check() {
+  _hp=$(cd / && git config --type=path --get core.hooksPath 2>/dev/null || true)
+  if [ -z "$_hp" ]; then
+    warn "git: core.hooksPath unset (expected ~/.git-hooks from dotfiles.gitconfig)"
+    return 0
+  fi
+  if [ ! -d "$_hp" ]; then
+    warn "git: core.hooksPath=$_hp is not a directory (stow package git-hooks not applied?)"
+    return 0
+  fi
+  for _h in "$_hp"/*; do
+    [ -f "$_h" ] || continue
+    [ -x "$_h" ] || warn "git: hook not executable: $_h"
+  done
+  if grep -ql 'git-lfs' "$_hp"/* 2>/dev/null && ! command -v git-lfs >/dev/null 2>&1; then
+    warn "git: hooks in $_hp need git-lfs, which is not installed (git push and checkout hooks fail until it is)"
+  fi
+  return 0
+}
+
+# git_lfs_setup: git-lfs (one small repo package) + the user filters. The stowed global hooks (git-hooks) and
+# [filter "lfs"] required = true make every push/checkout exit 2 on a machine without git-lfs, so this belongs in
+# tier 1. Idempotent; warns, never fails. `git lfs install --skip-repo` only runs when the effective config has no
+# lfs filter yet (dotfiles.gitconfig normally provides it once included, then there is nothing to write).
+git_lfs_setup() {
+  if ! command -v git-lfs >/dev/null 2>&1; then
+    if command -v omarchy >/dev/null 2>&1; then
+      _repo_add git-lfs
+    else
+      warn "git-lfs missing and no omarchy to install it: git push fails until it is installed (pacman -S git-lfs)"
+    fi
+  fi
+  if ! command -v git-lfs >/dev/null 2>&1; then
+    warn "git-lfs still missing: skipping 'git lfs install'"
+    return 0
+  fi
+  if (cd / && git config --get filter.lfs.clean) >/dev/null 2>&1; then
+    log "present: git lfs filters (user)"
+    return 0
+  fi
+  log "git lfs install (user)"
+  git lfs install --skip-repo || warn "git lfs install failed"
+  return 0
+}
+
 install_git() {
   need_cmd git
   need_cmd stow
@@ -46,6 +94,8 @@ install_git() {
   fi
   _id_ok=0
   git_identity_check || _id_ok=1
+  git_lfs_setup
+  git_hooks_check
   if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
     git config --global --get-regexp '^credential\..*github\.com.*\.helper$' 2>/dev/null | grep -q 'gh' \
       || gh auth setup-git || warn "gh auth setup-git failed"

@@ -2,7 +2,7 @@
 # Ensure repo at ~/dotfiles and stow packages.
 
 # Packages stowed by default (waybar + zsh intentionally excluded — bash only).
-STOW_PACKAGES="bin bash lazyvim mise tmux omarchy hyprland gcp-scripts mpv"
+STOW_PACKAGES="bin bash lazyvim mise tmux omarchy hyprland gcp-scripts mpv git-hooks"
 
 _stow_package() {
   _pkg=$1
@@ -112,6 +112,17 @@ install_dotfiles() {
         if [ -e "$HOME/.config/mpv/mpv.conf" ] && [ ! -L "$HOME/.config/mpv/mpv.conf" ]; then
           backup_path "$HOME/.config/mpv/mpv.conf"
         fi
+        ;;
+      git-hooks)
+        # A real ~/.git-hooks keeps stow from folding the dir into one symlink (git lfs install
+        # writes into core.hooksPath); pre-existing plain hook files are backed up, then linked.
+        ensure_dir "$HOME/.git-hooks"
+        for _f in commit-msg post-checkout post-commit post-merge pre-push; do
+          _p="$HOME/.git-hooks/$_f"
+          if [ -e "$_p" ] && [ ! -L "$_p" ]; then
+            backup_path "$_p"
+          fi
+        done
         ;;
       lazyvim)
         if [ -e "$HOME/.config/nvim" ] && [ ! -L "$HOME/.config/nvim" ]; then

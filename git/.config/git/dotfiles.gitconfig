@@ -1,13 +1,45 @@
 # Managed by ~/dotfiles (stow package `git`, module `git` of install/main.sh).
 # Included from ~/.config/git/config (Omarchy's default stays a plain file, so machine-local
-# writes such as `gh auth setup-git` never land in the repo). No credentials here, ever.
+# writes such as `gh auth setup-git` never land in the repo). No credentials here, ever:
+# the gh credential helper is wired per machine by install/25-git.sh (`gh auth setup-git`).
+# Mirrors the primary machine's global git config; the include is last, so these values win.
 [user]
 	name = ittisafur
 	email = ittisafur@gmail.com
+[alias]
+	co = checkout
+	br = branch
+	ci = commit
+	st = status
+[init]
+	defaultBranch = master
 [pull]
-	rebase = true
+	rebase = true             # Rebase (instead of merge) on pull
 [push]
-	autoSetupRemote = true
+	autoSetupRemote = true    # Automatically set upstream branch on push
+[diff]
+	algorithm = histogram     # Clearer diffs on moved/edited lines
+	colorMoved = plain        # Highlight moved blocks in diffs
+	mnemonicPrefix = true     # More intuitive refs in diff output
+[commit]
+	verbose = true            # Include diff comment in commit message template
+[column]
+	ui = auto                 # Output in columns when possible
+[branch]
+	sort = -committerdate     # Sort branches by most recent commit first
+[tag]
+	sort = -version:refname   # Sort version numbers as you would expect
 [rerere]
-	enabled = true
-	autoupdate = true
+	enabled = true            # Record and reuse conflict resolutions
+	autoupdate = true         # Apply stored conflict resolutions automatically
+[core]
+	# Global hooks (stow package `git-hooks` -> ~/.git-hooks): commit-msg strips Cursor trailers,
+	# the other four are git-lfs's (they need git-lfs installed). Per-repo .git/hooks are NOT run
+	# while this is set.
+	hooksPath = ~/.git-hooks
+[filter "lfs"]
+	# Only consulted by repos whose .gitattributes use filter=lfs; needs git-lfs (pacman: git-lfs).
+	clean = git-lfs clean -- %f
+	smudge = git-lfs smudge -- %f
+	process = git-lfs filter-process
+	required = true
