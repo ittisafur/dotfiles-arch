@@ -1,10 +1,15 @@
-#!/usr/bin/env python3
+#!/bin/sh
 # Omarchy bar: bak sync status (local snapshots + push to R2). Reads state files only: no restic, no network.
 # Icon/class: syncing (a bak job is really running), failed (a last run rc != 0), stale (push or a set overdue), ok.
+# A set with no snapshot is "first backup pending" (class stays ok) until SYNC_STATUS_FIRST_GRACE_HOURS (default 36)
+# after the local repo config mtime (else the bak state dir mtime); after that it is overdue like today.
+# Inside a VM (systemd-detect-virt --quiet, or SYNC_STATUS_ASSUME_VM=1/0), a missing/old push is not stale.
 # The tooltip renders in the bar's monospace font (plain text), so columns are padded to line up.
+exec python3 -I - <<'PY'
 import json, os, subprocess, time
 
 S = os.environ.get("BAK_STATE_DIR", os.path.expanduser("~/.local/state/bak"))
+LOCAL_REPO = os.environ.get("BAK_LOCAL_REPO", os.path.join(S, "local"))
 now = int(time.time())
 # set -> overdue after (seconds)
 SETS = [("learnings", 3 * 3600), ("tabs", 3 * 3600), ("history", 36 * 3600),
@@ -43,6 +48,44 @@ def size(b):  # decimal units, like the Cloudflare dashboard
     return f"{b} B"
 
 
+def first_grace_hours():
+    try:
+        return max(0, float(os.environ.get("SYNC_STATUS_FIRST_GRACE_HOURS", "36")))
+    except ValueError:
+        return 36.0
+
+
+def repo_birth_ts():
+    # Prefer the restic repo config mtime; fall back to the bak state dir.
+    for path in (os.path.join(LOCAL_REPO, "config"), S):
+        try:
+            return int(os.stat(path).st_mtime)
+        except OSError:
+            continue
+    return None
+
+
+def within_first_grace():
+    birth = repo_birth_ts()
+    if birth is None:
+        return False
+    return (now - birth) < first_grace_hours() * 3600
+
+
+def in_vm():
+    # Override for tests; otherwise systemd-detect-virt --quiet (0 = virtualized).
+    v = os.environ.get("SYNC_STATUS_ASSUME_VM")
+    if v == "1":
+        return True
+    if v == "0":
+        return False
+    try:
+        return subprocess.run(["systemd-detect-virt", "--quiet"],
+                             capture_output=True, timeout=3).returncode == 0
+    except Exception:
+        return False
+
+
 def running_jobs():
     # Only jobs doing work now. bak-shutdown-push is RemainAfterExit (active until logout): never "running".
     try:
@@ -64,13 +107,18 @@ except ValueError:
     tag_sizes = {}
 
 failed = stale = False
+grace = within_first_grace()
+vm = in_vm()
 rows = []
 for tag, lim in SETS:
     ts, rc = num(rd(f"last-{tag}.ts")), rd(f"last-{tag}.rc")
     if rc and rc != "0":
         mark, note, failed = "✗", f"failed (rc {rc})", True
     elif ts is None:
-        mark, note = "·", "no snapshot yet"
+        if grace:
+            mark, note = "·", "first backup pending"
+        else:
+            mark, note, stale = "!", "overdue", True
     elif now - ts > lim:
         mark, note, stale = "!", "overdue", True
     else:
@@ -79,7 +127,11 @@ for tag, lim in SETS:
     rows.append(f" {mark} {tag:<10}{ago(ts):>4} ago {size(sb):>9}  {note}".rstrip())
 
 lp = num(rd("last-push.ts"))
-if lp is None or now - lp > 7200:
+push_age_stale = lp is None or now - lp > 7200
+if vm:
+    # Missing or old push never raises stale inside a VM (push is intentionally disabled).
+    pass
+elif push_age_stale:
     stale = True
 
 jobs = running_jobs()
@@ -105,14 +157,20 @@ if rb is not None:
     bar = "█" * (pct // 10) + "░" * (10 - pct // 10)
     live = "live" if len(r) >= 4 and r[3] == "list" else "est."
     lines.append(f" R2 {size(rb):>11} {live}   {bar} {pct:>3}%")
-    lines.append(f"    budget {size(budget)} · pushed {ago(lp)} · measured {ago(rt)}")
+    if vm:
+        lines.append(f"    budget {size(budget)} · push: disabled in VMs · measured {ago(rt)}")
+    else:
+        lines.append(f"    budget {size(budget)} · pushed {ago(lp)} · measured {ago(rt)}")
     c = rd("cf-size").split()
     ct, cb = (num(c[0]), num(c[1])) if len(c) >= 2 else (None, None)
     if cb is not None and abs(cb - rb) > max(0.05 * rb, 50e6):
         lines.append(f"    CF dashboard {size(cb)}, sampled {time.strftime('%H:%M', time.localtime(ct))}"
                      + (" (stale)" if ct and rt and ct < rt else ""))
+elif vm:
+    lines.append(" R2  push: disabled in VMs")
 else:
     lines.append(f" R2  pushed {ago(lp)} ago (size not measured yet)")
 lines += [rule, f" {'click: sync now':<20}{'right-click: details':>{W - 21}}"]
 
 print(json.dumps({"text": icon, "tooltip": "\n".join(lines), "class": cls}, ensure_ascii=False))
+PY
