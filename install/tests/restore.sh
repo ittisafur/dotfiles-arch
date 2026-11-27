@@ -51,6 +51,41 @@ mkdir -p "$T/nosecrets"; for t in systemd-detect-virt docker restic; do ln -s "$
 PATH_STUB=$STUB:/usr/bin:/bin
 PATH_NOSE=$T/nosecrets:/usr/bin:/bin
 
+# ---------- first-backup runs local tags in VMs and never invokes push ----------
+FB=$T/first-backup; mkdir -p "$FB/.local/bin" "$FB/state"
+cat >"$FB/.local/bin/bak" <<'EOF'
+#!/bin/sh
+echo "$*" >>"$FB_CALLS"
+EOF
+chmod +x "$FB/.local/bin/bak"
+cat >"$T/first-backup-test.sh" <<EOF
+#!/bin/sh
+log() { echo "\$*" >>"\$FB_LOG"; }
+warn() { echo "\$*" >>"\$FB_LOG"; }
+die() { echo "\$*" >&2; exit 1; }
+_backup_configured() { return 0; }
+. "$ROOT/install/96-restore.sh"
+_restore_wanted() { return 0; }
+EOF
+cat >>"$T/first-backup-test.sh" <<'EOF'
+install_first_backup
+EOF
+: >"$T/fb-calls"; : >"$T/fb-log"
+FB_CALLS=$T/fb-calls FB_LOG=$T/fb-log ROOT=$ROOT HOME=$FB BAK_STATE_DIR=$FB/state \
+  BACKUP_ADOPT=1 FIRST_BACKUP_TAGS='learnings works' FIRST_BACKUP_TIMEOUT=9 FAKE_VIRT=kvm PATH="$PATH_STUB" \
+  sh "$T/first-backup-test.sh" || bad "VM first-backup failed"
+if [ "$(cat "$T/fb-calls")" = "run learnings
+run works" ] && grep -q 'VM: local backups only' "$T/fb-log" && ! grep -q 'push' "$T/fb-calls"; then
+  ok "first-backup runs local tags in a VM and never calls push"
+else bad "VM first-backup calls/log wrong: $(tr '\n' ';' <"$T/fb-calls")"; fi
+: >"$T/fb-calls"; : >"$T/fb-log"
+FB_CALLS=$T/fb-calls FB_LOG=$T/fb-log ROOT=$ROOT HOME=$FB BAK_STATE_DIR=$FB/state \
+  BACKUP_ADOPT=1 FIRST_BACKUP_IN_VM=0 FIRST_BACKUP_TAGS=learnings FAKE_VIRT=kvm PATH="$PATH_STUB" \
+  sh "$T/first-backup-test.sh" || bad "FIRST_BACKUP_IN_VM=0 helper failed"
+if [ ! -s "$T/fb-calls" ] && grep -q 'skipped (FIRST_BACKUP_IN_VM=0)' "$T/fb-log"; then
+  ok "FIRST_BACKUP_IN_VM=0 skips VM local backups"
+else bad "FIRST_BACKUP_IN_VM=0 did not skip"; fi
+
 # --- environment: a "VM/old PC" home with work files, plus fresh "new PC" homes ---
 OLD=$T/old; mkdir -p "$OLD/Works/proj" "$OLD/.local/state"
 export RESTIC_PASSWORD=test-pw RESTIC_CACHE_DIR=$T/cache BAK_ENV_FILE=/dev/null BAK_TOKENS_DIR=$T/tokens \
@@ -160,5 +195,16 @@ rc0=$(st_rc 0); grep -q 'secrets bundle: up to date' "$T/se.out" && ok "bak stat
 rc9=$(st_rc 9); grep -qi 'secrets bundle' "$T/se.out" && bad "unknown --check result (rc 9) printed a line"
 if [ "$rc_none" = "$rc1" ] && [ "$rc1" = "$rc0" ] && [ "$rc0" = "$rc9" ]; then ok "the secrets line never changes bak status's exit code (all $rc1)"
 else bad "exit codes differ: none=$rc_none stale=$rc1 fresh=$rc0 unknown=$rc9"; fi
+
+# VM status suppresses push freshness as a concern, while required missing snapshots still fail.
+if env HOME="$N4" BAK_STATE_DIR="$S4" PATH="$PATH_STUB" FAKE_VIRT=kvm "$BAK" status >"$T/status-vm.out" 2>&1; then vm_rc=0; else vm_rc=$?; fi
+if grep -q 'push: disabled in VMs (BACKUP_PUSH_IN_VM=1 to enable)' "$T/status-vm.out" &&
+   ! grep -q 'last successful push: never' "$T/status-vm.out" && [ "$vm_rc" = 1 ]; then
+  ok "VM bak status ignores missing push but still fails for missing required snapshots"
+else bad "VM bak status output/rc wrong (rc=$vm_rc)"; fi
+if env HOME="$N4" BAK_STATE_DIR="$S4" PATH="$PATH_STUB" FAKE_VIRT=none "$BAK" status >"$T/status-pc.out" 2>&1; then pc_rc=0; else pc_rc=$?; fi
+if grep -q 'last successful push: never' "$T/status-pc.out" && ! grep -q 'push: disabled in VMs' "$T/status-pc.out" && [ "$pc_rc" = 1 ]; then
+  ok "outside-VM bak status keeps last-push output and exit behaviour"
+else bad "outside-VM status behavior changed (rc=$pc_rc)"; fi
 
 [ "$fail" -eq 0 ] || exit 1

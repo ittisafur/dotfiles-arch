@@ -2085,7 +2085,9 @@ cmd_status() {
   if remote_cfg; then
     local lp; lp=$(stamp last-push.ts)
     say "remote: $(printf '%s' "$REMOTE_REPO" | sed -E 's#(//)[^@/]*@#\1#')"
-    if [ -n "$lp" ]; then say "  last successful push: $(ago "$lp") ago"; else say "  last successful push: never"; fi
+    if in_vm; then
+      say "  push: disabled in VMs (BACKUP_PUSH_IN_VM=1 to enable)"
+    elif [ -n "$lp" ]; then say "  last successful push: $(ago "$lp") ago"; else say "  last successful push: never"; fi
     local la; la=$(stamp push-last-attempt.ts); [ -z "$la" ] || say "  last attempt: $(ago "$la") ago"
     local r2l; r2l=$(r2_status_line)
     if [ -n "$r2l" ]; then
@@ -2094,7 +2096,7 @@ cmd_status() {
       else say "  $r2l, budget $(gb_bytes "$REMOTE_BUDGET")"; fi
     fi
     local unp uids; if uids=$(unpushed_ids); then unp=$(grep -c . <<<"$uids" || true); else unp=0; say "  not yet pushed: unknown (local snapshot listing failed)"; fi
-    if [ "$unp" -gt 0 ]; then
+    if [ "$unp" -gt 0 ] && ! in_vm; then
       local base; base=${lp:-$(stamp push-first-attempt.ts)}
       if [ -n "$base" ] && [ $(( $(now) - base )) -ge $((PUSH_ALERT_HOURS * 3600)) ]; then say "  ALERT: $unp snapshot(s) unpushed for over ${PUSH_ALERT_HOURS}h"; stale=1; fi
     fi

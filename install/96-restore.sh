@@ -92,8 +92,8 @@ install_restore_rest() {
 
 # first-backup (tier 2, LAST of the restore steps): snapshot the finished restored state locally so a new PC is not
 # "NO SNAPSHOT" until the daily timers fire. LOCAL only (`bak run`): never pushes; the 15-min bak-push timer uploads.
-#   Guards (log + return 0): not restored / backup not configured, BACKUP_NO_SYSTEMD (test rigs, CI), a VM
-#   (FIRST_BACKUP_IN_VM=1 overrides), tag already has a local run (idempotent), its adopt still running (would snapshot
+#   Guards (log + return 0): not restored / backup not configured, BACKUP_NO_SYSTEMD (test rigs, CI), a VM opt-out
+#   (FIRST_BACKUP_IN_VM=0), tag already has a local run (idempotent), its adopt still running (would snapshot
 #   a half-restored tree). browsers/tabs are skipped by bak itself while a browser runs.
 #   FIRST_BACKUP_TAGS (default: learnings works history media browsers tabs), FIRST_BACKUP_TIMEOUT (900 s per tag).
 # A failed or timed-out tag only warns: the module still succeeds.
@@ -103,9 +103,12 @@ install_first_backup() {
     log "first-backup: BACKUP_NO_SYSTEMD set (test rig / no user manager): skipped"
     return 0
   fi
-  if [ -z "${FIRST_BACKUP_IN_VM:-}" ] && command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet; then
-    log "first-backup: virtual machine: skipped (FIRST_BACKUP_IN_VM=1 to override)"
-    return 0
+  if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet; then
+    if [ "${FIRST_BACKUP_IN_VM:-}" = 0 ]; then
+      log "first-backup: virtual machine: skipped (FIRST_BACKUP_IN_VM=0)"
+      return 0
+    fi
+    log "first-backup: VM: local backups only (push is blocked in VMs; snapshots are tagged vm)"
   fi
   _bak=$(_bak_bin)
   _st=${BAK_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/bak}
