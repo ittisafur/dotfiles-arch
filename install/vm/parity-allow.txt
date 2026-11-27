@@ -45,3 +45,6 @@ d .zshrc_*                 # host-only: leftover dated backup symlink from an ol
 g zsh                      # the installer is bash-only by design; zsh is a host leftover
 b Documents/.~lock.*       # LibreOffice lock files: transient, never meaningful on a clone
 c tokens:.boot             # test-a2z.sh deletes the bearer from the guest when it ends (the restored copy goes with it)
+g google-cloud-cli                     # no longer on the AUR: the guest has google-cloud-cli-lite, which provides it (gcloud works)
+g google-cloud-cli-gke-gcloud-auth-plugin   # no longer on the AUR: installer warns; copy the static binary by hand
+g bitwarden-cli                        # pacman package conflicts with nodejs; `bw` is installed via the npm fallback

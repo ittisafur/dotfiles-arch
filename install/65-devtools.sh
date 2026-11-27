@@ -13,8 +13,6 @@ _in_docker_group_configured() {
 
 # Repo packages the host has: git-lfs, clang/llvm toolchain, just, speedtest-cli.
 DEVTOOLS_EXTRA_PKGS="git-lfs clang llvm just speedtest-cli"
-# AUR only (not in the sync dbs): needs google-cloud-cli from the apps module.
-DEVTOOLS_AUR_PKGS="google-cloud-cli-gke-gcloud-auth-plugin"
 # `uv tool install` names (CLIs installed into ~/.local/bin).
 DEVTOOLS_UV_TOOLS="browser-use git-filter-repo"
 
@@ -22,15 +20,18 @@ _devtools_pkgs() {
   for _dp in $DEVTOOLS_EXTRA_PKGS; do
     _repo_add "$_dp"
   done
-  # The plugin depends on the full google-cloud-cli (apps module normally did this already; idempotent).
-  _gcloud_full_cli
-  if _pkg_present google-cloud-cli; then
-    for _dp in $DEVTOOLS_AUR_PKGS; do
-      _aur_add "$_dp"
-    done
-  else
-    warn "google-cloud-cli missing: skipping $DEVTOOLS_AUR_PKGS"
+}
+
+# gke-gcloud-auth-plugin (GKE kubectl auth) is no longer packaged on the AUR, so nothing is installed blindly. It is a
+# single static binary; the Arch gcloud packages disable `gcloud components install` (config.json disable_updater=true,
+# checked on the full package), so the route that works is copying it. One warn, never a failure.
+_devtools_gke_plugin() {
+  if command -v gke-gcloud-auth-plugin >/dev/null 2>&1; then
+    log "gke-gcloud-auth-plugin present (GKE auth)"
+    return 0
   fi
+  warn "gke-gcloud-auth-plugin missing: no longer packaged on the AUR and 'gcloud components install' is disabled in the Arch gcloud packages; copy the static binary /opt/google-cloud-cli/bin/gke-gcloud-auth-plugin from a machine that has it into ~/.local/bin"
+  return 0
 }
 
 # git-lfs: the package plus the user filters. The real work is git_lfs_setup (install/25-git.sh, tier 1, because the
@@ -187,13 +188,9 @@ install_devtools() {
   else
     warn "kubectl missing — install via mise or pacman"
   fi
-  # clang/llvm/just/git-lfs/speedtest-cli + the GKE auth plugin (AUR, follows google-cloud-cli from the apps module)
+  # clang/llvm/just/git-lfs/speedtest-cli, then the GKE auth plugin check (see _devtools_gke_plugin)
   _devtools_pkgs || warn "devtools group failed: packages"
-  if command -v gke-gcloud-auth-plugin >/dev/null 2>&1; then
-    log "gke-gcloud-auth-plugin present (GKE auth)"
-  else
-    warn "gke-gcloud-auth-plugin missing — needs google-cloud-cli (apps module), then: omarchy pkg aur add google-cloud-cli-gke-gcloud-auth-plugin"
-  fi
+  _devtools_gke_plugin || warn "devtools group failed: gke plugin"
   _devtools_git_lfs || warn "devtools group failed: git-lfs"
   _devtools_uv_tools || warn "devtools group failed: uv tools"
   _devtools_sshd || warn "devtools group failed: sshd"

@@ -23,7 +23,7 @@ cat >"$BIN/pacman" <<'EOF'
 #!/bin/sh
 case "$1" in
   -Q) grep -qx "$2" "$STUB_STATE/installed" 2>/dev/null ;;
-  -Rdd) # pacman -Rdd --noconfirm PKG ; STUB_NO_RM=1 makes removal fail
+  -Rdd) # any removal is logged (tests assert there is none)
     [ -n "${STUB_NO_RM:-}" ] && exit 1
     echo "pacman -Rdd $3" >>"$STUB_STATE/calls"; grep -vx "$3" "$STUB_STATE/installed" >"$STUB_STATE/installed.new"; mv "$STUB_STATE/installed.new" "$STUB_STATE/installed" ;;
 esac
@@ -182,49 +182,53 @@ out=$(_apps_host_extras 2>&1); rc=$?
 # 5. devtools packages --------------------------------------------------------------------------------------
 reset
 _devtools_pkgs >/dev/null 2>&1
-want "devtools: exact repo + AUR lists" "repo git-lfs
+want "devtools: exact repo list (no AUR, no gcloud)" "repo git-lfs
 repo clang
 repo llvm
 repo just
-repo speedtest-cli
-aur google-cloud-cli
-aur google-cloud-cli-gke-gcloud-auth-plugin"
+repo speedtest-cli"
 n=$(ncalls); _devtools_pkgs >/dev/null 2>&1
 [ "$(ncalls)" = "$n" ] && ok "devtools: second call installs nothing" || bad "devtools: second call installed again"
-reset; STUB_FAIL="clang google-cloud-cli-gke-gcloud-auth-plugin"; export STUB_FAIL
+reset; STUB_FAIL="clang"; export STUB_FAIL
 _devtools_pkgs >/dev/null 2>&1; rc=$?
 { [ "$rc" = 0 ] && grep -qx just "$S/installed" && grep -qx speedtest-cli "$S/installed" && grep -qx llvm "$S/installed"; } \
-  && ok "devtools: failing clang / AUR plugin do not stop the rest" || bad "devtools: failure stopped the others ($rc)"
+  && ok "devtools: a failing clang does not stop the rest" || bad "devtools: failure stopped the others ($rc)"
 
-# 5b. full google-cloud-cli (host parity), migration from -lite ---------------------------------------------------
+# 5b. gcloud: the AUR only has google-cloud-cli-lite (provides + conflicts with the full name) ---------------------
 reset
-_gcloud_full_cli >/dev/null 2>&1
-want "gcloud: fresh machine installs the full google-cloud-cli (AUR)" "aur google-cloud-cli"
-n=$(ncalls); _gcloud_full_cli >/dev/null 2>&1
+_gcloud_cli >/dev/null 2>&1
+want "gcloud: nothing installed -> google-cloud-cli-lite (never the full name)" "aur google-cloud-cli-lite"
+n=$(ncalls); _gcloud_cli >/dev/null 2>&1
 [ "$(ncalls)" = "$n" ] && ok "gcloud: second call installs nothing" || bad "gcloud: second call acted again"
 reset; echo google-cloud-cli-lite >"$S/installed"
-_gcloud_full_cli >/dev/null 2>&1
-want "gcloud: -lite is removed (sudo pacman -Rdd) before the full package is installed" "sudo pacman -Rdd --noconfirm google-cloud-cli-lite
-pacman -Rdd google-cloud-cli-lite
-aur google-cloud-cli"
-{ grep -qx google-cloud-cli "$S/installed" && ! grep -qx google-cloud-cli-lite "$S/installed"; } \
-  && ok "gcloud: after migration only the full package is installed" || bad "gcloud: migration end state wrong"
-reset; echo google-cloud-cli-lite >"$S/installed"; STUB_FAIL="google-cloud-cli"; export STUB_FAIL
-out=$(_gcloud_full_cli 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -qx google-cloud-cli-lite "$S/installed" && printf '%s' "$out" | grep -q 'restoring google-cloud-cli-lite'; } \
-  && ok "gcloud: failed full install restores -lite (rc 0, warned)" || bad "gcloud: -lite not restored ($rc)"
-reset; echo google-cloud-cli-lite >"$S/installed"; STUB_NO_RM=1; export STUB_NO_RM
-out=$(_gcloud_full_cli 2>&1); rc=$?
-{ [ "$rc" = 0 ] && grep -qx google-cloud-cli-lite "$S/installed" && ! grep -q "^aur" "$S/calls" && printf '%s' "$out" | grep -q 'could not remove'; } \
-  && ok "gcloud: failed -lite removal leaves the install alone (warn, rc 0)" || bad "gcloud: removal failure handling ($rc)"
-reset; echo google-cloud-cli-lite >"$S/installed"
-_devtools_pkgs >/dev/null 2>&1
-{ grep -qx google-cloud-cli "$S/installed" && grep -qx google-cloud-cli-gke-gcloud-auth-plugin "$S/installed"; } \
-  && ok "devtools: migrates -lite then installs the GKE plugin on top of the full cli" || bad "devtools: lite -> full -> plugin chain broken"
-reset; STUB_FAIL="google-cloud-cli"; export STUB_FAIL
-out=$(_devtools_pkgs 2>&1)
-! grep -q gke-gcloud "$S/calls" && printf '%s' "$out" | grep -q 'google-cloud-cli missing' \
-  && ok "devtools: no full cli -> GKE plugin skipped with a warning" || bad "devtools: plugin attempted without google-cloud-cli"
+_gcloud_cli >/dev/null 2>&1
+[ "$(ncalls)" = 0 ] && grep -qx google-cloud-cli-lite "$S/installed" \
+  && ok "gcloud: -lite already installed -> nothing done, -lite never removed" || bad "gcloud: touched an installed -lite ($(calls | tr '\n' ','))"
+reset; echo google-cloud-cli >"$S/installed"
+_gcloud_cli >/dev/null 2>&1
+[ "$(ncalls)" = 0 ] && ok "gcloud: full package already installed -> nothing done" || bad "gcloud: touched an installed full package"
+reset; printf '#!/bin/sh\nexit 0\n' >"$BIN/gcloud"; chmod +x "$BIN/gcloud"
+_gcloud_cli >/dev/null 2>&1; rm -f "$BIN/gcloud"
+[ "$(ncalls)" = 0 ] && ok "gcloud: a gcloud that is not a pacman package is left alone" || bad "gcloud: installed over a foreign gcloud"
+reset; STUB_FAIL="google-cloud-cli-lite"; export STUB_FAIL
+out=$(_gcloud_cli 2>&1); rc=$?
+{ [ "$rc" = 0 ] && printf '%s' "$out" | grep -q 'failed: google-cloud-cli-lite'; } && ok "gcloud: failed install warns, rc 0" || bad "gcloud: failure handling ($rc)"
+# whatever happens, no code path asks for the full name, the old plugin package or removes anything
+reset; _gcloud_cli >/dev/null 2>&1; _devtools_pkgs >/dev/null 2>&1; _devtools_gke_plugin >/dev/null 2>&1
+{ ! grep -qxE '(repo|aur) google-cloud-cli' "$S/calls" && ! grep -q 'gke-gcloud-auth-plugin' "$S/calls" && ! grep -q 'Rdd' "$S/calls"; } \
+  && ok "gcloud: the full name / old GKE plugin package are never requested, nothing is removed" || bad "gcloud: forbidden call in $(calls | tr '\n' ',')"
+grep -nE 'google-cloud-cli-gke|_gcloud_full_cli|Rdd' "$ROOT/install/60-apps.sh" "$ROOT/install/65-devtools.sh" | grep -v '^[^:]*:[0-9]*:[[:space:]]*#' >/dev/null \
+  && bad "install code still mentions the gone package / migration path" || ok "install code has no migration path or old plugin package left"
+
+# 5c. GKE auth plugin: warn once, never install, never fail --------------------------------------------------------
+reset
+out=$(_devtools_gke_plugin 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$(ncalls)" = 0 ] && [ "$(printf '%s\n' "$out" | grep -c '^warn: gke-gcloud-auth-plugin missing')" = 1 ] && printf '%s' "$out" | grep -q 'no longer packaged on the AUR'; } \
+  && ok "gke plugin: missing -> one warn naming the AUR removal, nothing installed, rc 0" || bad "gke plugin: missing handling ($rc: $out)"
+printf '#!/bin/sh\nexit 0\n' >"$BIN/gke-gcloud-auth-plugin"; chmod +x "$BIN/gke-gcloud-auth-plugin"
+out=$(_devtools_gke_plugin 2>&1); rc=$?; rm -f "$BIN/gke-gcloud-auth-plugin"
+{ [ "$rc" = 0 ] && ! printf '%s' "$out" | grep -q '^warn' && printf '%s' "$out" | grep -q 'present'; } \
+  && ok "gke plugin: present -> logged, no warning" || bad "gke plugin: present handling ($rc)"
 
 # 6. git lfs install ----------------------------------------------------------------------------------------
 reset
@@ -373,7 +377,7 @@ for p in $APPS_BROWSER_PKGS $APPS_DESKTOP_PKGS $APPS_VOXTYPE_PKGS $APPS_HOST_PKG
 reset
 e2e install_devtools; rc=$?
 [ "$rc" = 0 ] && ok "install_devtools end to end: rc 0" || bad "install_devtools end to end: rc $rc ($(tail -n 3 "$T/e2e.out" | tr '\n' '|'))"
-before 'repo foot' 'repo docker' 'repo git-lfs' 'repo just' 'aur google-cloud-cli' 'aur google-cloud-cli-gke-gcloud-auth-plugin' 'git-lfs install --skip-repo' 'uv browser-use' 'uv git-filter-repo' 'repo openssh' 'systemctl sys enable --now sshd.service' \
+before 'repo foot' 'repo docker' 'repo git-lfs' 'repo just' 'git-lfs install --skip-repo' 'uv browser-use' 'uv git-filter-repo' 'repo openssh' 'systemctl sys enable --now sshd.service' \
   && ok "install_devtools end to end: groups run in order (pkgs, git-lfs, uv tools, sshd)" || bad "install_devtools: group order wrong: $(calls | tr '\n' ',')"
 
 # a failing group (non-zero return) must not stop the later groups, and the module still succeeds
@@ -390,12 +394,13 @@ reset; : >"$T/order"
 reset; : >"$T/order"
 (
   _devtools_pkgs() { echo pkgs >>"$T/order"; return 1; }
+  _devtools_gke_plugin() { echo gke >>"$T/order"; return 1; }
   _devtools_git_lfs() { echo lfs >>"$T/order"; return 1; }
   _devtools_uv_tools() { echo uv >>"$T/order"; }
   _devtools_sshd() { echo sshd >>"$T/order"; return 1; }
   e2e install_devtools
 ); rc=$?
-[ "$rc" = 0 ] && [ "$(tr '\n' ' ' <"$T/order")" = "pkgs lfs uv sshd " ] \
+[ "$rc" = 0 ] && [ "$(tr '\n' ' ' <"$T/order")" = "pkgs gke lfs uv sshd " ] \
   && ok "install_devtools: a failing group does not stop the rest" || bad "install_devtools: failing group stopped the module ($rc: $(tr '\n' ' ' <"$T/order"))"
 
 # 11d. git_lfs_setup (tier 1, install/25-git.sh) ---------------------------------------------------------------
@@ -424,11 +429,11 @@ sed -n '/^install_git()/,$p' "$ROOT/install/25-git.sh" | grep -qx '  git_lfs_set
 for f in _apps_browsers _apps_desktop _apps_voxtype _apps_host_extras; do
   sed -n '/^install_apps()/,$p' "$ROOT/install/60-apps.sh" | grep -q "^  $f\( ||.*\)\{0,1\}\$" && ok "install_apps calls $f" || bad "install_apps does not call $f"
 done
-for f in _devtools_pkgs _devtools_git_lfs _devtools_uv_tools _devtools_sshd; do
+for f in _devtools_pkgs _devtools_gke_plugin _devtools_git_lfs _devtools_uv_tools _devtools_sshd; do
   sed -n '/^install_devtools()/,$p' "$ROOT/install/65-devtools.sh" | grep -q "^  $f\( ||.*\)\{0,1\}\$" && ok "install_devtools calls $f" || bad "install_devtools does not call $f"
 done
 dups=
-for p in $APPS_BROWSER_PKGS $APPS_DESKTOP_PKGS $APPS_VOXTYPE_PKGS $APPS_HOST_PKGS $DEVTOOLS_EXTRA_PKGS $DEVTOOLS_AUR_PKGS openssh; do
+for p in $APPS_BROWSER_PKGS $APPS_DESKTOP_PKGS $APPS_VOXTYPE_PKGS $APPS_HOST_PKGS $DEVTOOLS_EXTRA_PKGS openssh; do
   for m in "$ROOT"/install/[0-9]*.sh; do
     case "$m" in */60-apps.sh|*/65-devtools.sh) continue ;; esac
     [ "$p" = git-lfs ] && case "$m" in */25-git.sh) continue ;; esac   # tier-1 git module installs it on purpose

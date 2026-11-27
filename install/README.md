@@ -156,7 +156,7 @@ Module `virt` sets up libvirt/qemu on the host.
 | `tailscale` | Package + `tailscaled` + operator + Taildrop receive + bar plugin + admin webapp (login non-blocking; optional `TAILSCALE_AUTHKEY`) |
 | `remote-wsl` | Client ed25519 key + `~/.ssh/config` Hosts `wsl`/`win`/`ittisafur` (User `itti`; override `REMOTE_WSL_HOST` / `REMOTE_WSL_USER`). WSL host setup: `install/wsl/` |
 | `passwords` | Bitwarden + 1Password (GUI and CLI) |
-| `devtools` | Docker, OpenJDK, Rust, Go, lazygit, lazydocker, **foot**, wget, **minikube**; plus git-lfs, clang, llvm, just, speedtest-cli, gke-gcloud-auth-plugin (AUR), uv tools browser-use and git-filter-repo, `sshd.service` enabled key-only (drop-in `10-dotfiles-hardening.conf`: no passwords, no root login, written before enabling; `DEVTOOLS_SSHD=0` skips) |
+| `devtools` | Docker, OpenJDK, Rust, Go, lazygit, lazydocker, **foot**, wget, **minikube**; plus git-lfs, clang, llvm, just, speedtest-cli, a one-line warning when gke-gcloud-auth-plugin is missing (no longer on the AUR; copy the binary from a machine that has it), uv tools browser-use and git-filter-repo, `sshd.service` enabled key-only (drop-in `10-dotfiles-hardening.conf`: no passwords, no root login, written before enabling; `DEVTOOLS_SSHD=0` skips) |
 | `jupyter` | Shared molten-venv (pynvim/jupytext/jupyterlab) + `~/.local/bin/jupyter` (+ `pip` shim for Lazy builds) |
 | `nvim` | Headless `Lazy! sync` + Mason `ensure_installed` so the first GUI open is quiet |
 | `gcloud` | Named configs + aliases (`gcloud-personal` / `hrh` / `rnd` / `hrh-support`) |
