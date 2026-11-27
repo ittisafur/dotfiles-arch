@@ -15,7 +15,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/bak-coverage.XXXXXX"); trap 'rm -rf "$T"' EXIT IN
 FARM=$T/farm; STUB=$T/stub; FX=$T/fx; mkdir -p "$FARM" "$STUB" "$FX/bin" "$FX/c"
 for d in /usr/bin /bin; do
   for f in "$d"/*; do
-    n=${f##*/}; case $n in docker|sudo|systemd-detect-virt|notify-send|npx) continue ;; esac
+    n=${f##*/}; case $n in docker|sudo|systemd-detect-virt|notify-send|npx|mysql|mysqldump|mariadb|mariadb-dump|psql|pg_dump|pg_restore|createdb) continue ;; esac
     [ -e "$FARM/$n" ] || ln -s "$f" "$FARM/$n" 2>/dev/null || true
   done
 done
@@ -65,7 +65,8 @@ case ${1:-} in
     grep -q "^$c|.*|running\$" "$FX/containers" || { echo "Error: container $c is not running" >&2; exit 1; }
     set -a; . "$FX/c/$c/env"; set +a
     CF=$FX/c/$c; export CF
-    PATH=$FX/bin:$PATH exec "$@" ;;
+    B=$FX/bin; [ ! -f "$CF/maria-only" ] || B=$FX/bin-maria
+    PATH=$B:$PATH exec "$@" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -114,7 +115,14 @@ for a in "$@"; do case $a in -p*) echo 'mysql: password on the command line' >&2
 while [ $# -gt 0 ]; do case $1 in -e) e=$2; hasq=1; shift 2 ;; -u*|-N|-B) shift ;; *) db=$1; shift ;; esac; done
 if [ "$hasq" = 0 ]; then
   [ -d "$CF/my/$db" ] || exit 1
-  cat >"$CF/my/$db/loaded.sql"; echo 1 >"$CF/my/$db/tables"; echo "mysql-load $db" >>"$FX/loads.log"; exit 0
+  cat >"$CF/my/$db/incoming.sql"
+  [ ! -f "$CF/my/$db/load-fails" ] || { echo 'ERROR 1064 (42000): syntax error' >&2; exit 1; }
+  # like a GTID server: a second SET @@GLOBAL.GTID_PURGED is rejected once one has been applied
+  if grep -q '^SET @@GLOBAL.GTID_PURGED' "$CF/my/$db/incoming.sql"; then
+    [ ! -f "$CF/gtid-applied" ] || { echo 'ERROR 3546 (HY000) at line 24: @@GLOBAL.GTID_PURGED cannot be changed: the added gtid set must not overlap with @@GLOBAL.GTID_EXECUTED' >&2; exit 1; }
+    : >"$CF/gtid-applied"
+  fi
+  mv "$CF/my/$db/incoming.sql" "$CF/my/$db/loaded.sql"; echo 1 >"$CF/my/$db/tables"; echo "mysql-load $db" >>"$FX/loads.log"; exit 0
 fi
 [ ! -f "$CF/mysql-broken" ] || { echo 'ERROR 2002: cannot connect' >&2; exit 1; }
 case $e in
@@ -127,17 +135,27 @@ esac
 EOF
 cat >"$FX/bin/mysqldump" <<'EOF'
 #!/bin/sh
+echo "mysqldump $*" >>"$FX/dump.argv"
+gtid=1
+for a in "$@"; do case $a in --set-gtid-purged=OFF) gtid=0 ;; esac; done
 for a in "$@"; do case $a in -p*) echo 'mysqldump: password on the command line' >&2; exit 9 ;; esac; done
 [ "${MYSQL_PWD:-}" = "${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}" ] || { echo 'ERROR 1045: Access denied' >&2; exit 2; }
 for db; do :; done
 [ -d "$CF/my/$db" ] || exit 2
 if [ -f "$CF/my/$db/dump-fails" ]; then printf -- '-- half written'; exit 2; fi
-printf -- '-- MYSQLDUMP %s\n' "$db"; cat "$CF/my/$db/data"
+printf -- '-- MYSQLDUMP %s\n' "$db"
+[ "$gtid" = 0 ] || printf -- "SET @@GLOBAL.GTID_PURGED=/*!80000 '+'*/ 'aaaa-bbbb:1-2580';\n"
+cat "$CF/my/$db/data"
 EOF
+# mariadb-dump: like the real one it has no --set-gtid-purged option
+sed -e 's/^echo "mysqldump/echo "mariadb-dump/' -e 's/^gtid=1/for a in "$@"; do case $a in --set-gtid-purged*) echo "mariadb-dump: unknown option $a" >\&2; exit 7 ;; esac; done; gtid=0/' "$FX/bin/mysqldump" >"$FX/bin/mariadb-dump"
+# a mariadb-style container image has no `mysqldump`: its PATH is bin-maria (everything but mysqldump)
+mkdir -p "$FX/bin-maria"; chmod +x "$FX/bin"/*
+for f in "$FX/bin"/*; do [ "${f##*/}" = mysqldump ] || ln -s "$f" "$FX/bin-maria/${f##*/}"; done
 chmod +x "$STUB"/* "$FX/bin"/*
 PATH_STUB=$STUB:$FARM          # docker + stubs
 PATH_NODOCKER=$FARM            # no docker at all
-: >"$FX/containers"; : >"$FX/sudo.log"; : >"$FX/denied.log"; : >"$FX/docker.log"; : >"$FX/loads.log"; : >"$FX/notify.log"; : >"$FX/forget.log"
+: >"$FX/dump.argv"; : >"$FX/containers"; : >"$FX/sudo.log"; : >"$FX/denied.log"; : >"$FX/docker.log"; : >"$FX/loads.log"; : >"$FX/notify.log"; : >"$FX/forget.log"
 export FX
 
 fx_reset() { rm -rf "$FX/c"; mkdir -p "$FX/c"; : >"$FX/containers"; : >"$FX/loads.log"; }
@@ -470,6 +488,39 @@ fx_reset; fx_ct pg1 postgres:16 running POSTGRES_USER=appuser; fx_pg pg1 shop 0;
 dbload "$BAK" db-load >"$T/dls2.out" 2>&1 && grep -q 'docker is not reachable' "$T/dls2.out" && [ ! -s "$FX/loads.log" ] || bad 'db-load with docker and sudo unusable: not reachable message, rc 0, nothing loaded'
 rm -f "$FX/nogroup" "$FX/nosudo"
 ok 'db-load: works through sudo when the docker group is not active; both unusable keeps the old message'
+# ----- mysql GTID: new dumps carry --set-gtid-purged=OFF, stored dumps that contain the line still load twice -----
+fx_reset; fx_ct my1 mysql:8.4 running MYSQL_ROOT_PASSWORD=$MYPW; fx_my my1 gt 2
+: >"$FX/dump.argv"; "$BAK" run databases >"$T/gt1.out" 2>&1 || { cat "$T/gt1.out" >&2; bad 'databases run (mysql, gtid)'; }
+grep -q '^mysqldump .*--set-gtid-purged=OFF' "$FX/dump.argv" || bad 'mysqldump is called with --set-gtid-purged=OFF'
+fx_reset; fx_ct my2 mariadb:11 running MYSQL_ROOT_PASSWORD=$MYPW; fx_my my2 mdb 2; : >"$FX/c/my2/maria-only"
+: >"$FX/dump.argv"; "$BAK" run databases >"$T/gt2.out" 2>&1 || { cat "$T/gt2.out" >&2; bad 'databases run (mariadb-dump fallback)'; }
+grep -q '^mariadb-dump ' "$FX/dump.argv" && ! grep -q 'set-gtid' "$FX/dump.argv" || bad 'the mariadb-dump path has no --set-gtid-purged flag'
+snap_ls databases | grep -Eq '/my2/mdb\.sql\.(zst|gz)$' || bad 'the mariadb-dump dump is in the snapshot'
+ok 'databases: mysqldump gets --set-gtid-purged=OFF, the mariadb-dump fallback does not'
+GS=$T/gstate; mkdir -p "$GS/bak/restored/databases/my1"
+gload() { ( BAK_STATE_DIR=$GS/bak XDG_STATE_HOME=$GS HOME=$T/rhome "$@" ); }
+for d in old1 old2; do
+  printf -- '-- MYSQLDUMP %s\nSET @@GLOBAL.GTID_PURGED=/*!80000 '"'+'"'*/ '"'aaaa-bbbb:1-2580'"';\nSET @@GLOBAL.GTID_MODE=ON;\nCREATE TABLE t (x int);\nINSERT INTO t VALUES (1),(2);\n-- last line, no trailing newline' "$d" >"$T/$d.sql"
+  gzip -c "$T/$d.sql" >"$GS/bak/restored/databases/my1/$d.sql.gz"
+done
+fx_reset; fx_ct my1 mysql:8.4 running MYSQL_ROOT_PASSWORD=$MYPW
+gload "$BAK" db-load >"$T/gt3.out" 2>&1 || { cat "$T/gt3.out" >&2; bad 'db-load of old-style dumps'; }
+grep -q 'mysql-load old1' "$FX/loads.log" && grep -q 'mysql-load old2' "$FX/loads.log" || bad 'both old-style dumps (with GTID_PURGED) load into two databases'
+for d in old1 old2; do
+  grep -v '^SET @@GLOBAL.GTID' "$T/$d.sql" >"$T/$d.expect"; truncate -s -1 "$T/$d.expect"   # grep adds a final newline the dump did not have
+  cmp -s "$T/$d.expect" "$FX/c/my1/my/$d/loaded.sql" || bad "the filtered stream of $d is not byte-identical to the dump minus the GTID lines"
+done
+ok 'db-load: stored dumps containing SET @@GLOBAL.GTID_PURGED load into two databases (filtered, everything else byte-identical)'
+# a failing mysql is a failed load, and what it left empty is loaded on the re-run; a database with tables is never touched
+rm -f "$GS/bak/restored/databases/my1/old"*.sql.gz
+gzip -c "$T/old1.sql" >"$GS/bak/restored/databases/my1/bad1.sql.gz"; gzip -c "$T/old1.sql" >"$GS/bak/restored/databases/my1/full1.sql.gz"
+fx_reset; fx_ct my1 mysql:8.4 running MYSQL_ROOT_PASSWORD=$MYPW; fx_my my1 bad1 0; : >"$FX/c/my1/my/bad1/load-fails"; fx_my my1 full1 3
+if gload "$BAK" db-load >"$T/gt4.out" 2>&1; then bad 'a failing mysql must make the load fail (rc != 0)'; fi
+grep -q 'loading my1/bad1 failed' "$T/gt4.out" && [ "$(cat "$FX/c/my1/my/bad1/tables")" = 0 ] || bad 'a failed load is reported and leaves the database empty'
+rm -f "$FX/c/my1/my/bad1/load-fails"; : >"$FX/loads.log"
+gload "$BAK" db-load >"$T/gt5.out" 2>&1 || { cat "$T/gt5.out" >&2; bad 're-run db-load'; }
+grep -q 'mysql-load bad1' "$FX/loads.log" && ! grep -q 'full1' "$FX/loads.log" || bad 'the database a failed load left empty is loaded on the re-run; the one with tables is untouched'
+ok 'db-load: a failing mysql fails the load, the emptied database loads on the re-run, a database with tables is never touched'
 # the new machine: app has data, shop exists but is empty, newdb missing, flaky: the emptiness check fails, crm has data, blog missing, container "gone" is down
 fx_reset
 fx_ct pg1 postgres:16 running POSTGRES_USER=appuser POSTGRES_PASSWORD=$PGPW

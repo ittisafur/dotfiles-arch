@@ -1021,7 +1021,7 @@ stage_databases() { # staging-dir; sets DB_FOUND / DB_FAILED (globals); returns 
         else rm -f "$p"; warn "databases: pg_dump failed for $c/$db"; DB_FAILED=$((DB_FAILED + 1)); fi
       else
         f=$ds/$c/$db.sql; p=$f.partial
-        if dexec "$c" "$DB_MY_ENV; D=mysqldump; command -v mysqldump >/dev/null 2>&1 || D=mariadb-dump; \"\$D\" -uroot --single-transaction --skip-lock-tables --routines --events --triggers \"\$1\"" "$db" >"$p" 2>/dev/null && [ -s "$p" ]; then
+        if dexec "$c" "$DB_MY_ENV; D=mysqldump; G=--set-gtid-purged=OFF; command -v mysqldump >/dev/null 2>&1 || { D=mariadb-dump; G=; }; \"\$D\" -uroot \$G --single-transaction --skip-lock-tables --routines --events --triggers \"\$1\"" "$db" >"$p" 2>/dev/null && [ -s "$p" ]; then
           if command -v zstd >/dev/null 2>&1; then f=$f.zst; zstd -q -T0 -o "$f.partial" "$p" && mv "$f.partial" "$f"
           else f=$f.gz; gzip -c "$p" >"$f.partial" && mv "$f.partial" "$f"; fi
           if [ -s "$f" ]; then DB_FOUND=$((DB_FOUND + 1)); else rm -f "$f" "$f.partial"; warn "databases: compressing the dump of $c/$db failed"; DB_FAILED=$((DB_FAILED + 1)); fi
@@ -1050,6 +1050,12 @@ db_state() { # kind container db -> missing | empty | data | unknown. ONLY a suc
   case $n in 0) echo empty ;; ''|*[!0-9]*) echo unknown ;; *) echo data ;; esac
 }
 
+# Dumps made on a GTID server carry `SET @@GLOBAL.GTID_PURGED=...`: the first load advances GTID_EXECUTED and every later load is
+# rejected (ERROR 3546). New dumps use --set-gtid-purged=OFF; dumps already stored may contain the line, so it is filtered from the
+# stream when loading (a streaming sed: nothing is buffered, every other byte is untouched). The pipeline keeps its exit status
+# (pipefail), so a failing mysql is still a failed load.
+db_strip_gtid() { LC_ALL=C sed -E '/^SET @@GLOBAL\.GTID_(PURGED|MODE|EXECUTED)/d'; }
+
 db_load_one() { # kind container db file state -> 0 loaded
   local kind=$1 c=$2 db=$3 f=$4 st=$5 rc=0
   if [ "$st" = missing ]; then
@@ -1060,9 +1066,9 @@ db_load_one() { # kind container db file state -> 0 loaded
     dexec_i "$c" "pg_restore -U $DB_PG_USER --no-password -d \"\$1\"" "$db" <"$f" >/dev/null 2>&1 || rc=$?
   elif [ "${f##*.}" = zst ]; then
     command -v zstd >/dev/null 2>&1 || return 1
-    zstd -dc "$f" | dexec_i "$c" "$DB_MY_ENV; $DB_MY_CLI; \"\$M\" -uroot \"\$1\"" "$db" >/dev/null 2>&1 || rc=$?
+    zstd -dc "$f" | db_strip_gtid | dexec_i "$c" "$DB_MY_ENV; $DB_MY_CLI; \"\$M\" -uroot \"\$1\"" "$db" >/dev/null 2>&1 || rc=$?
   else
-    gzip -dc "$f" | dexec_i "$c" "$DB_MY_ENV; $DB_MY_CLI; \"\$M\" -uroot \"\$1\"" "$db" >/dev/null 2>&1 || rc=$?
+    gzip -dc "$f" | db_strip_gtid | dexec_i "$c" "$DB_MY_ENV; $DB_MY_CLI; \"\$M\" -uroot \"\$1\"" "$db" >/dev/null 2>&1 || rc=$?
   fi
   return "$rc"
 }

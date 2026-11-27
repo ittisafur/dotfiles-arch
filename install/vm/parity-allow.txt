@@ -48,3 +48,5 @@ c tokens:.boot             # test-a2z.sh deletes the bearer from the guest when 
 g google-cloud-cli                     # no longer on the AUR: the guest has google-cloud-cli-lite, which provides it (gcloud works)
 g google-cloud-cli-gke-gcloud-auth-plugin   # no longer on the AUR: installer warns; copy the static binary by hand
 g bitwarden-cli                        # pacman package conflicts with nodejs; `bw` is installed via the npm fallback
+h pg:hindsight            # backed up by `learnings` as a dump, restored by hindsight-restore-from-bak (needs its stack up): not a `databases` set member
+h pg:postgres             # the system database: the host has a stray table, a fresh guest has none; carries no project data
