@@ -93,7 +93,8 @@ PATH=$BIN:$REAL_PATH; export PATH
 reset() {
   rm -rf "$S"; mkdir -p "$S"; : >"$S/calls"; : >"$S/installed"; : >"$S/units"; : >"$S/uvtools"
   rm -rf "$HOME/.config" "$HOME/.local" "$HOME/.gitconfig" "$HOME/.cache"
-  unset STUB_FAIL STUB_FAIL_UV VOXTYPE_MODEL STUB_NO_USERMGR STUB_NO_START
+  unset STUB_FAIL STUB_FAIL_UV VOXTYPE_MODEL STUB_NO_USERMGR STUB_NO_START DEVTOOLS_SSHD
+  SSHD_DROPIN_DIR="$S/sshd_config.d"; export SSHD_DROPIN_DIR
 }
 calls() { cat "$S/calls"; }
 ncalls() { wc -l <"$S/calls" | tr -d ' '; }
@@ -198,9 +199,19 @@ out=$(PATH=$T/empty; _devtools_uv_tools 2>&1); rc=$?
 # 8. sshd ---------------------------------------------------------------------------------------------------
 reset
 _devtools_sshd >/dev/null 2>&1
-want "sshd: openssh + enable --now sshd.service via sudo" "repo openssh
+want "sshd: openssh + key-only drop-in written first, then enable --now via sudo" "repo openssh
+sudo mkdir -p $SSHD_DROPIN_DIR
+sudo tee $SSHD_DROPIN_DIR/10-dotfiles-hardening.conf
 sudo systemctl enable --now sshd.service
 systemctl sys enable --now sshd.service"
+{ grep -q '^PasswordAuthentication no' "$SSHD_DROPIN_DIR/10-dotfiles-hardening.conf" && grep -q '^KbdInteractiveAuthentication no' "$SSHD_DROPIN_DIR/10-dotfiles-hardening.conf" && grep -q '^PermitRootLogin no' "$SSHD_DROPIN_DIR/10-dotfiles-hardening.conf"; } \
+  && ok "sshd: drop-in disables password, keyboard-interactive and root login" || bad "sshd: drop-in content wrong"
+reset; DEVTOOLS_SSHD=0 _devtools_sshd >/dev/null 2>&1
+[ "$(ncalls)" = 0 ] && ok "sshd: DEVTOOLS_SSHD=0 skips everything" || bad "sshd: DEVTOOLS_SSHD=0 still acted ($(calls | tr '\n' ','))"
+reset; chmod 500 "$S" 2>/dev/null; SSHD_DROPIN_DIR=/proc/nonexistent/x _devtools_sshd >/dev/null 2>&1; chmod 700 "$S" 2>/dev/null
+calls | grep -q 'enable --now sshd' && bad "sshd: enabled although the hardening drop-in could not be written" || ok "sshd: fails closed when the drop-in cannot be written"
+reset
+_devtools_sshd >/dev/null 2>&1
 n=$(ncalls); _devtools_sshd >/dev/null 2>&1
 [ "$(ncalls)" = "$n" ] && ok "sshd: second call changes nothing" || bad "sshd: acted again when already enabled"
 

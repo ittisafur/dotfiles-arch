@@ -53,13 +53,30 @@ _devtools_uv_tools() {
 }
 
 # Inbound ssh (system unit). authorized_keys itself arrives through the secrets bundle.
+# Inbound ssh is key-only: the drop-in is written BEFORE the service is enabled, and if it cannot be written sshd is
+# left off (fail closed). ~/.ssh/authorized_keys arrives through the secrets bundle. DEVTOOLS_SSHD=0 skips all of it.
+_devtools_sshd_harden() {
+  _sd=${SSHD_DROPIN_DIR:-/etc/ssh/sshd_config.d}
+  _sf="$_sd/10-dotfiles-hardening.conf"
+  if [ -f "$_sf" ] && grep -q '^PasswordAuthentication no' "$_sf" 2>/dev/null; then return 0; fi
+  sudo mkdir -p "$_sd" 2>/dev/null || pkexec mkdir -p "$_sd" 2>/dev/null || return 1
+  printf '%s\n' '# written by dotfiles install/65-devtools.sh: key-only inbound ssh' \
+    'PasswordAuthentication no' 'KbdInteractiveAuthentication no' 'PermitRootLogin no' \
+    | sudo tee "$_sf" >/dev/null 2>&1 || return 1
+}
+
 _devtools_sshd() {
+  if [ "${DEVTOOLS_SSHD:-1}" = 0 ]; then log "skip: sshd (DEVTOOLS_SSHD=0)"; return 0; fi
   _repo_add openssh
-  if systemctl is-enabled --quiet sshd.service 2>/dev/null && systemctl is-active --quiet sshd.service 2>/dev/null; then
-    log "present: sshd.service enabled and active"
+  if ! _devtools_sshd_harden; then
+    warn "could not write the key-only sshd drop-in; sshd NOT enabled (fix permissions, or DEVTOOLS_SSHD=0 to skip)"
     return 0
   fi
-  log "enabling sshd.service"
+  if systemctl is-enabled --quiet sshd.service 2>/dev/null && systemctl is-active --quiet sshd.service 2>/dev/null; then
+    log "present: sshd.service enabled and active (key-only)"
+    return 0
+  fi
+  log "enabling sshd.service (key-only: PasswordAuthentication no, PermitRootLogin no)"
   sudo systemctl enable --now sshd.service 2>/dev/null || \
     pkexec systemctl enable --now sshd.service 2>/dev/null || \
     warn "enable sshd manually: sudo systemctl enable --now sshd.service"
