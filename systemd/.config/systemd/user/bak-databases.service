@@ -1,0 +1,9 @@
+[Unit]
+Description=bak: staged database dumps from running containers
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/bak run databases
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=3h

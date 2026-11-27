@@ -1,0 +1,12 @@
+*.pdf
+*.doc*
+*.xls*
+*.ppt*
+*.csv
+*.sql
+*.sql.gz
+*.pem
+*.key
+*.txt
+*.md
+code/

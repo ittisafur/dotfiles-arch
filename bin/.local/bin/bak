@@ -3,7 +3,11 @@
 # `push` copies to R2 whenever the network allows and silently no-ops when it does not.
 #
 #   bak init                          create the LOCAL repo; also the remote one when reachable
-#   bak run [learnings|works|browsers|tabs|history|media|all]... [--dry-run]  stage 1: back up to the local repo (never uses the network); multiple tags ok
+#   bak run [learnings|works|browsers|tabs|history|media|databases|downloads|home|all]... [--dry-run]  stage 1: back up to the local repo (never uses the network); multiple tags ok
+#                                     databases: daily per-DB dumps (pg_dump -Fc / mysqldump) of RUNNING postgres/mysql/mariadb containers, staged
+#                                     then backed up (credentials come from the container's own env); skipped in a VM (BAK_DB_IN_VM=1 overrides).
+#                                     downloads: weekly, include rules in downloads.include; refuses until `bak downloads-accept`.
+#                                     home: weekly, loose files in ~ (shell/db histories, notes, a few dirs, top-level recordings)
 #   bak push                          stage 2: per tag, local forget (keep_for, no prune) then restic copy of the tag's LATEST
 #                                     snapshot only -> R2 (retry+backoff, resumable, kill-safe, flock). The id list and the
 #                                     latest id are read BEFORE the copy, the copy names that id, and only ids read then are
@@ -26,7 +30,13 @@
 #                                     --max-unused 2%, bounded repack) + structure check, monthly 5% data check, optional copy
 #   bak copy                          copy local -> BAK_REPOSITORY2 (optional second remote, e.g. rclone:gdrive:backup)
 #   bak restore <tag> <dir> [snap]    read from local if it has the tag, else from R2 (refuses / and $HOME)
-#   bak adopt [learnings|works|browsers|tabs|media] [--background]   fresh machine: restore without overwriting existing files
+#   bak adopt [learnings|works|browsers|tabs|media|databases|downloads|home] [--background]   fresh machine: restore without overwriting existing files
+#                                     (learnings: merges ~/.claude.json mcpServers, keeps <file>.pre-merge; leaves the npx-skills manifest in
+#                                     <state>/restored/agent-skills; databases: leaves the dumps in <state>/restored/databases, load them with db-load)
+#   bak db-load [--dry-run]           load the restored dumps into RUNNING containers; only into a missing or verifiably EMPTY database,
+#                                     never into one with data (a failed check = skip)
+#   bak downloads-candidates          list what the downloads set would back up (sizes only)
+#   bak downloads-accept              accept the current candidate list (needed again whenever the list changes)
 #                                     (works: then re-clones every dropped .git from git-remotes.tsv, see below)
 #   bak adopt-git [--all]             clone the .git of repos `bak adopt works` deferred (BAK_ADOPT_GIT_DEFER); --all: every
 #                                     recorded repo that still has no .git (e.g. failed clones). Same clone code; idempotent
@@ -135,17 +145,19 @@ NOTES_ROOT=${BAK_NOTES_ROOT:-$HOME}
 BAK_HOST=${BAK_HOST:-$(hostname)}
 DOTFILES=${DOTFILES_ROOT:-$HOME/dotfiles}
 WORKS_ROOTS=${BAK_WORKS_ROOTS:-"$HOME/Works $HOME/Projects $HOME/Documents $HOME/dotfiles"}
-LEARN_PATHS=${BAK_LEARN_PATHS:-"$HOME/.claude/projects $HOME/.claude/plans $HOME/.claude/CLAUDE.md $HOME/.claude/settings.json $HOME/Projects/agent-skills"}
+LEARN_PATHS=${BAK_LEARN_PATHS:-"$HOME/.claude/projects $HOME/.claude/plans $HOME/.claude/CLAUDE.md $HOME/.claude/settings.json $HOME/.claude.json $HOME/.claude/history.jsonl $HOME/.claude/hooks $HOME/.hermes/state.db $HOME/.hermes/sessions $HOME/.hermes/memories $HOME/.hermes/SOUL.md $HOME/.hermes/kanban.db $HOME/.hermes/projects.db $HOME/.hermes/cron $HOME/.hermes/config.yaml $HOME/.codex/sessions $HOME/.codex/memories_1.sqlite $HOME/.codex/history.jsonl $HOME/.codex/config.toml $HOME/.codex/AGENTS.md $HOME/.codex/rules $HOME/.codex/hooks.json $HOME/.cursor/plans $HOME/.cursor/mcp.json $HOME/.cursor/hooks.json $HOME/.cursor/cli-config.json $HOME/Projects/agent-skills"}
 CHECK_SUBSET=${BAK_CHECK_SUBSET:-10%}
 STALE_LEARNINGS=${BAK_STALE_LEARNINGS:-10800}   # 3h
 STALE_WORKS=${BAK_STALE_WORKS:-129600}          # 36h
 STALE_BROWSERS=${BAK_STALE_BROWSERS:-1209600}   # 14d (browsers are only copied while closed)
 STALE_MEDIA=${BAK_STALE_MEDIA:-604800}          # 7d
+STALE_DATABASES=${BAK_STALE_DATABASES:-129600}  # 36h (daily)
+STALE_WEEKLY=${BAK_STALE_WEEKLY:-777600}        # 9d (downloads, home: weekly)
 STALE_HISTORY=${BAK_STALE_HISTORY:-129600}      # 36h (daily)
 BROWSER_PATHS=${BAK_BROWSER_PATHS:-"$HOME/.config/google-chrome $HOME/.config/chromium $HOME/.config/BraveSoftware $HOME/.config/vivaldi $HOME/.config/microsoft-edge $HOME/.mozilla $HOME/.config/mozilla $HOME/.local/share/keyrings"}
 BROWSER_PROCS=${BAK_BROWSER_PROCS:-"chrome chromium brave vivaldi-bin msedge firefox"}
 MEDIA_PATHS=${BAK_MEDIA_PATHS:-"$HOME/Pictures $HOME/Videos"}
-ALL_TAGS="learnings tabs history browsers works media"
+ALL_TAGS="learnings tabs history browsers works media databases downloads home"
 LIMIT_UP=${BAK_LIMIT_UPLOAD:-2048}              # KiB/s, applies to push/remote ops
 LIMIT_DOWN=${BAK_LIMIT_DOWNLOAD:-0}
 PUSH_RETRIES=${BAK_PUSH_RETRIES:-3}
@@ -467,6 +479,7 @@ cmd_shutdown_push() { # bounded best-effort push for ExecStop / direct poweroff;
   local defer=${BAK_PUSH_DEFER_BYTES:-838860800} sec=${BAK_SHUTDOWN_PUSH_SEC:-90} pending
   local slog=$STATE_DIR/shutdown-push.log
   mkdir -p "$STATE_DIR"
+  vm_remote_blocked shutdown-push && return 0   # an ExecStop must not fail the shutdown
   slog_line() { printf '%s %s\n' "$(date '+%F %T')" "$*" | tee -a "$slog" >&2; }
   setup_password
   {
@@ -517,6 +530,66 @@ sqlite_tables_counts() { # db -> "table<TAB>count" lines
     done
 }
 
+# Agent state staged next to the claude-mem copies (best effort: a failure warns, never fails the learnings run):
+#  - agent-sqlite/<path relative to $HOME>: consistent `.backup` copies of the live SQLite files named in LEARN_PATHS
+#    (hermes state.db & co, codex memories). A raw copy of a WAL-mode database that is being written can be torn.
+#  - agent-skills/skills-manifest.json: what `npx skills` recorded (names + source) so a fresh machine can reinstall them.
+stage_agent_state() { # staging-dir under construction
+  local new=$1 p rel dest res
+  if command -v sqlite3 >/dev/null 2>&1; then
+    for p in $LEARN_PATHS; do
+      case $p in "$HOME"/*.db|"$HOME"/*.sqlite|"$HOME"/*.sqlite3) ;; *) continue ;; esac
+      [ -f "$p" ] || continue
+      rel=${p#"$HOME"/}; dest=$new/agent-sqlite/$rel
+      mkdir -p "$(dirname "$dest")"
+      if sqlite3 -readonly "$p" ".timeout 30000" ".backup '$dest'" 2>/dev/null && res=$(sqlite3 -readonly "$dest" "PRAGMA integrity_check;" 2>/dev/null | head -n1) && [ "$res" = ok ]; then
+        say "staged $rel (integrity ok)"
+      else
+        rm -f "$dest"; warn "learnings: could not stage a consistent copy of $rel; the raw file is backed up instead"
+      fi
+    done
+    [ ! -d "$new/agent-sqlite" ] || chmod -R u+rwX,go-rwx "$new/agent-sqlite"
+  else
+    warn "learnings: sqlite3 missing; agent SQLite files are copied raw"
+  fi
+  stage_agent_skills "$new/agent-skills" || warn "learnings: could not write the skills manifest"
+}
+
+skills_lock_file() { # -> path of the npx-skills lock file (the CLI keeps it under $XDG_STATE_HOME/skills, else ~/.agents)
+  local f
+  for f in "${XDG_STATE_HOME:+$XDG_STATE_HOME/skills/.skill-lock.json}" "$HOME/.agents/.skill-lock.json" "$HOME/.local/state/skills/.skill-lock.json"; do
+    [ -n "$f" ] && [ -r "$f" ] && { printf '%s' "$f"; return 0; }
+  done
+  return 1
+}
+
+stage_agent_skills() { # dest-dir: manifest of the skills `npx skills` installed. Only what its lock file records; nothing invented.
+  local lock; lock=$(skills_lock_file) || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  mkdir -p "$1" && chmod 700 "$1"
+  python3 -I - "$lock" "$1/skills-manifest.json" <<'PY'
+import json, os, sys
+lock, out = sys.argv[1:3]
+d = json.load(open(lock, encoding='utf-8'))
+skills = d.get('skills')
+if not isinstance(skills, dict): raise SystemExit(1)
+rows = []
+for name in sorted(skills):
+    e = skills[name]
+    if not isinstance(e, dict): continue
+    row = {'name': name}
+    for k in ('source', 'sourceType', 'sourceUrl', 'skillPath'):
+        if isinstance(e.get(k), str): row[k] = e[k]
+    rows.append(row)
+agents = [a for a in d.get('lastSelectedAgents', []) if isinstance(a, str)]
+m = {'format': 1, 'origin': 'npx skills .skill-lock.json (lock version %s)' % d.get('version'), 'agents': agents, 'skills': rows}
+tmp = out + '.tmp'
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, 'w', encoding='utf-8') as f: json.dump(m, f, indent=1); f.write('\n')
+os.replace(tmp, out)
+PY
+}
+
 stage_claude_mem() {
   command -v sqlite3 >/dev/null 2>&1 || die "sqlite3 required (claude-mem is a live SQLite DB; raw copy could be torn)"
   local new=$STAGING.new db rel dest res
@@ -545,6 +618,7 @@ stage_claude_mem() {
     cp -al "$HS_STATE/out" "$new/hindsight" 2>/dev/null || cp -a "$HS_STATE/out" "$new/hindsight"
     chmod -R u+rwX,go-rwx "$new/hindsight"
   fi
+  stage_agent_state "$new" || true
   rm -rf "$STAGING"; mv "$new" "$STAGING"
 }
 
@@ -856,20 +930,188 @@ cmd_projects() {
   say "$n discovered project dir(s) outside the works roots ($WORKS_ROOTS)"
 }
 
+# ---------- virtual machines: never write to the real remote, never win a real restore ----------
+
+in_vm() { command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet; }
+
+vm_remote_blocked() { # 0 (with a message) when this is a VM and BACKUP_PUSH_IN_VM=1 is not set; $1 = what was refused
+  [ "${BACKUP_PUSH_IN_VM:-}" != 1 ] || return 1
+  in_vm || return 1
+  warn "$1: REFUSED: this is a virtual machine and must not write to the real remote (BACKUP_PUSH_IN_VM=1 overrides)"
+}
+
 # ---------- stage 1: local backup ----------
+
+downloads_candidates() { # print size<TAB>relative path; never prints contents
+  local inc=${BAK_DOWNLOADS_INCLUDE:-$HOME/.config/backup/downloads.include} pat f rel sz cap=${BAK_DOWNLOADS_MAX_FILE_MB:-100}
+  [ -r "$inc" ] || inc="$DOTFILES/restic/.config/backup/downloads.include"
+  [ -r "$inc" ] || return 0
+  while IFS= read -r pat || [ -n "$pat" ]; do
+    case $pat in ''|\#*) continue ;; esac
+    case $pat in code/) if [ -d "$HOME/Downloads/code" ]; then while IFS= read -r -d '' f; do sz=$(stat -c %s "$f" 2>/dev/null || echo 0); [ "$sz" -le $((cap * 1048576)) ] || continue; printf '%s\t%s\n' "$sz" "${f#"$HOME/"}"; done < <(find "$HOME/Downloads/code" -type f -print0); fi ;; *)
+      for f in "$HOME/Downloads"/$pat; do [ -f "$f" ] || continue; case ${f##*/} in *.zip|*.tar*|*.iso|*.mp4|*.mkv|*.webm|*.AppImage|*.deb|*.exe|*.dmg|*.7z|*.rar) continue ;; esac
+      sz=$(stat -c %s "$f" 2>/dev/null || echo 0); [ "$sz" -le $((cap * 1048576)) ] || continue; printf '%s\t%s\n' "$sz" "${f#"$HOME/"}"; done ;; esac
+  done <"$inc" | sort -u
+}
+
+cmd_downloads_candidates() { local total=0 s p; while IFS="$(printf '\t')" read -r s p; do [ -n "$p" ] || continue; printf '%s\t%s\n' "$p" "$(human_bytes "$s")"; total=$((total+s)); done < <(downloads_candidates); say "total: $(human_bytes "$total")"; }
+cmd_downloads_accept() { mkdir -p "$STATE_DIR"; downloads_candidates | sed 's/^[0-9]*\t//' | sha256sum | awk '{print $1}' >"$STATE_DIR/downloads-accepted"; say "downloads: current candidate list accepted"; }
+
+# ---------- databases: per-DB dumps of running docker containers ----------
+# Credentials NEVER pass through the host: every command is a script run INSIDE the container (`docker exec C sh -c SCRIPT sh ARGS`),
+# so $POSTGRES_USER / $MYSQL_ROOT_PASSWORD / $MARIADB_ROOT_PASSWORD come from the container's own environment (the mysql ones
+# travel as MYSQL_PWD, never as -p<password> on a command line). Dumps are written to <name>.partial and renamed only after the
+# dump command succeeded, so a failed or interrupted dump can never look complete. Database names are validated (DB_NAME_RE) before
+# they are put in a path or a SQL string.
+DB_NAME_RE='^[A-Za-z0-9_][A-Za-z0-9_.-]*$'
+DB_PG_USER='"${POSTGRES_USER:-postgres}"'
+DB_MY_ENV='MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}"; export MYSQL_PWD'
+DB_MY_CLI='M=mysql; command -v mysql >/dev/null 2>&1 || M=mariadb'
+
+dexec()   { local c=$1 s=$2; shift 2; docker exec "$c" sh -c "$s" sh "$@" </dev/null; }   # container script [args]: no stdin
+dexec_i() { local c=$1 s=$2; shift 2; docker exec -i "$c" sh -c "$s" sh "$@"; }           # same, stdin is passed through (loads)
+
+db_kind() { # image -> pg | my | "" (not a supported database image)
+  local i; i=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
+  case $i in
+    *exporter*|*pgadmin*|*phpmyadmin*|*adminer*|*workbench*|*pgbouncer*|*pgpool*) return 0 ;;
+    *postgres*|*postgis*|*pgvector*|*timescale*) echo pg ;;
+    *mysql*|*mariadb*|*percona*) echo my ;;
+  esac
+}
+
+pg_q() { dexec "$1" "psql -U $DB_PG_USER -At -d \"\$1\" -c \"\$2\"" "$2" "$3"; }   # container db sql -> tuples
+my_q() { dexec "$1" "$DB_MY_ENV; $DB_MY_CLI; \"\$M\" -uroot -N -B -e \"\$1\"" "$2"; }   # container sql -> rows
+
+pg_dbs() { pg_q "$1" postgres "SELECT datname FROM pg_database WHERE datistemplate = false"; }
+my_dbs() { my_q "$1" "SHOW DATABASES"; }
+
+stage_databases() { # staging-dir; sets DB_FOUND / DB_FAILED (globals); returns 10 when there is nothing to do
+  local ds=$1 ps c img kind db dbs f p
+  DB_FOUND=0; DB_FAILED=0
+  ps=$(docker ps --format '{{.Names}}|{{.Image}}' </dev/null 2>/dev/null) || { say "databases: docker is not reachable; skipped"; return 10; }
+  while IFS='|' read -r c img; do
+    [ -n "$c" ] || continue
+    kind=$(db_kind "$img"); [ -n "$kind" ] || continue
+    if ! dbs=$("${kind}_dbs" "$c" 2>/dev/null); then warn "databases: cannot list the databases of $c"; DB_FAILED=$((DB_FAILED + 1)); continue; fi
+    while IFS= read -r db; do
+      [ -n "$db" ] || continue
+      case $db in postgres|template0|template1|information_schema|performance_schema|mysql|sys) continue ;; esac
+      # the Hindsight database is already in the learnings snapshot (staged dump); BAK_DB_INCLUDE_HINDSIGHT=1 dumps it here too
+      if [ "$db" = "$HS_DB" ] && [ "${BAK_DB_INCLUDE_HINDSIGHT:-}" != 1 ]; then say "databases: $c/$db skipped (backed up by learnings; BAK_DB_INCLUDE_HINDSIGHT=1 includes it)"; continue; fi
+      if ! [[ $db =~ $DB_NAME_RE ]]; then warn "databases: $c: skipped a database with an unsupported name"; DB_FAILED=$((DB_FAILED + 1)); continue; fi
+      mkdir -p "$ds/$c"
+      if [ "$kind" = pg ]; then
+        f=$ds/$c/$db.dump; p=$f.partial
+        if dexec "$c" "pg_dump -U $DB_PG_USER -Fc \"\$1\"" "$db" >"$p" 2>/dev/null && [ -s "$p" ]; then mv "$p" "$f"; DB_FOUND=$((DB_FOUND + 1))
+        else rm -f "$p"; warn "databases: pg_dump failed for $c/$db"; DB_FAILED=$((DB_FAILED + 1)); fi
+      else
+        f=$ds/$c/$db.sql; p=$f.partial
+        if dexec "$c" "$DB_MY_ENV; D=mysqldump; command -v mysqldump >/dev/null 2>&1 || D=mariadb-dump; \"\$D\" -uroot --single-transaction --skip-lock-tables --routines --events --triggers \"\$1\"" "$db" >"$p" 2>/dev/null && [ -s "$p" ]; then
+          if command -v zstd >/dev/null 2>&1; then f=$f.zst; zstd -q -T0 -o "$f.partial" "$p" && mv "$f.partial" "$f"
+          else f=$f.gz; gzip -c "$p" >"$f.partial" && mv "$f.partial" "$f"; fi
+          if [ -s "$f" ]; then DB_FOUND=$((DB_FOUND + 1)); else rm -f "$f" "$f.partial"; warn "databases: compressing the dump of $c/$db failed"; DB_FAILED=$((DB_FAILED + 1)); fi
+        else warn "databases: mysqldump failed for $c/$db"; DB_FAILED=$((DB_FAILED + 1)); fi
+        rm -f "$p"
+      fi
+    done <<<"$dbs"
+  done <<<"$ps"
+  [ "$DB_FOUND" -gt 0 ] || [ "$DB_FAILED" -gt 0 ] || { say "databases: no running supported containers/databases"; return 10; }
+  return 0
+}
+
+db_state() { # kind container db -> missing | empty | data | unknown. ONLY a successful, exact answer yields missing/empty; anything else is unknown (= skip).
+  local kind=$1 c=$2 db=$3 n
+  [[ $db =~ $DB_NAME_RE ]] || { echo unknown; return 0; }
+  if [ "$kind" = pg ]; then
+    n=$(pg_q "$c" postgres "SELECT count(*) FROM pg_database WHERE datname = '$db'" 2>/dev/null) || { echo unknown; return 0; }
+    case $n in 0) echo missing; return 0 ;; 1) ;; *) echo unknown; return 0 ;; esac
+    # everything a user could have put in: relations (tables, views, sequences, indexes), functions/procedures, extra schemas
+    n=$(pg_q "$c" "$db" "SELECT (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp_%') + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema')) + (SELECT count(*) FROM pg_namespace WHERE nspname NOT IN ('pg_catalog','information_schema','public') AND nspname NOT LIKE 'pg_toast%' AND nspname NOT LIKE 'pg_temp_%')" 2>/dev/null) || { echo unknown; return 0; }
+  else
+    n=$(my_q "$c" "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = '$db'" 2>/dev/null) || { echo unknown; return 0; }
+    case $n in 0) echo missing; return 0 ;; 1) ;; *) echo unknown; return 0 ;; esac
+    n=$(my_q "$c" "SELECT (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '$db') + (SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = '$db') + (SELECT COUNT(*) FROM information_schema.events WHERE event_schema = '$db') + (SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = '$db')" 2>/dev/null) || { echo unknown; return 0; }
+  fi
+  case $n in 0) echo empty ;; ''|*[!0-9]*) echo unknown ;; *) echo data ;; esac
+}
+
+db_load_one() { # kind container db file state -> 0 loaded
+  local kind=$1 c=$2 db=$3 f=$4 st=$5 rc=0
+  if [ "$st" = missing ]; then
+    if [ "$kind" = pg ]; then dexec "$c" "createdb -U $DB_PG_USER \"\$1\"" "$db" >/dev/null 2>&1 || return 1
+    else my_q "$c" "CREATE DATABASE \`$db\`" >/dev/null 2>&1 || return 1; fi
+  fi
+  if [ "$kind" = pg ]; then
+    dexec_i "$c" "pg_restore -U $DB_PG_USER --no-password -d \"\$1\"" "$db" <"$f" >/dev/null 2>&1 || rc=$?
+  elif [ "${f##*.}" = zst ]; then
+    command -v zstd >/dev/null 2>&1 || return 1
+    zstd -dc "$f" | dexec_i "$c" "$DB_MY_ENV; $DB_MY_CLI; \"\$M\" -uroot \"\$1\"" "$db" >/dev/null 2>&1 || rc=$?
+  else
+    gzip -dc "$f" | dexec_i "$c" "$DB_MY_ENV; $DB_MY_CLI; \"\$M\" -uroot \"\$1\"" "$db" >/dev/null 2>&1 || rc=$?
+  fi
+  return "$rc"
+}
+
+cmd_db_load() { # [--dry-run]: restored dumps -> RUNNING containers. Only into a missing or verifiably empty database; nothing is ever dropped.
+  local root=$STATE_DIR/restored/databases dry=0 running cdir c f db kind st loaded=0 left=0 failed=0
+  [ "${1:-}" != --dry-run ] || dry=1
+  [ -d "$root" ] || { say "db-load: no restored dumps in $root (run: bak adopt databases)"; return 0; }
+  command -v docker >/dev/null 2>&1 || { say "db-load: docker is not installed; the dumps stay in $root"; return 0; }
+  running=$(docker ps --format '{{.Names}}' </dev/null 2>/dev/null) || { say "db-load: docker is not reachable; the dumps stay in $root"; return 0; }
+  for cdir in "$root"/*/; do
+    [ -d "$cdir" ] || continue
+    c=$(basename "$cdir")
+    if ! grep -qxF -- "$c" <<<"$running"; then say "db-load: container $c is not running; its dumps stay in $cdir"; left=$((left + 1)); continue; fi
+    for f in "$cdir"*; do
+      case $f in
+        *.dump) kind=pg; db=$(basename "$f" .dump) ;;
+        *.sql.zst) kind=my; db=$(basename "$f" .sql.zst) ;;
+        *.sql.gz) kind=my; db=$(basename "$f" .sql.gz) ;;
+        *) continue ;;
+      esac
+      st=$(db_state "$kind" "$c" "$db")
+      case $st in
+        data) say "db-load: $c/$db has data; left unchanged"; left=$((left + 1)); continue ;;
+        missing|empty) ;;
+        *) warn "db-load: $c/$db: cannot verify that it is missing or empty; left unchanged"; left=$((left + 1)); continue ;;
+      esac
+      if [ "$dry" = 1 ]; then say "db-load: would load $c/$db ($st)"; continue; fi
+      if db_load_one "$kind" "$c" "$db" "$f" "$st"; then say "db-load: loaded $c/$db ($st)"; loaded=$((loaded + 1))
+      else warn "db-load: loading $c/$db failed (it may now be partly loaded; it is not retried over data)"; failed=$((failed + 1)); fi
+    done
+  done
+  say "db-load: $loaded loaded, $left left unchanged, $failed failed"
+  [ "$failed" -eq 0 ]
+}
+
+agent_credential_path() { # file -> 0 when it sits in an agent home (.codex .hermes .cursor .claude) and its name looks like a credential
+  local b=${1##*/}
+  case $1 in "$HOME"/.codex/*|"$HOME"/.hermes/*|"$HOME"/.cursor/*|"$HOME"/.claude/*) ;; *) return 1 ;; esac
+  case $b in *[Aa]uth*|*[Tt]oken*|*[Cc]redential*|.env|.env.*) return 0 ;; esac
+  return 1
+}
 
 backup_tag() { # tag dry-run(0/1)  — runs against the LOCAL repo only
   local tag=$1 dry=$2 list rc=0 p n=0
   use_local
   local exf; if [ "$tag" = browsers ]; then exf=$(excludes_file excludes-browsers.txt); else exf=$(excludes_file); fi
   local -a args=(backup --host "$BAK_HOST" --tag "$tag" --exclude-file "$exf" --exclude-caches --retry-lock 10m)
+  # Snapshots made inside a VM carry the extra tag `vm`: `bak adopt` skips them (BAK_ADOPT_ALLOW_VM=1 allows them).
+  in_vm && args+=(--tag vm)
   [ "$dry" = 1 ] && args+=(--dry-run -vv)
   case $tag in
     learnings)
       stage_hindsight
       stage_claude_mem
       list=$(mktemp "$STATE_DIR/list.XXXXXX")
-      { find_notes_dirs; for p in $LEARN_PATHS "$STAGING"; do [ -e "$p" ] && printf '%s\0' "$p"; done; } >"$list"
+      { find_notes_dirs; for p in $LEARN_PATHS "$STAGING"; do
+          [ -e "$p" ] || continue
+          # restic does not apply --exclude patterns to a file named as a backup root, so credential-like agent files are refused here
+          if [ -f "$p" ] && agent_credential_path "$p"; then warn "learnings: not backing up credential-like file $p"; continue; fi
+          case $p in "$HOME"/*.db|"$HOME"/*.sqlite|"$HOME"/*.sqlite3) [ ! -f "$STAGING/agent-sqlite/${p#"$HOME"/}" ] || continue ;; esac   # the consistent staged copy replaces the raw live file
+          printf '%s\0' "$p"
+        done; } >"$list"
       n=$(tr -cd '\0' <"$list" | wc -c)
       say "learnings: $n root paths ($(find_notes_dirs | tr -cd '\0' | wc -c) .notes dirs)"
       restic "${args[@]}" --files-from-raw "$list" || rc=$?
@@ -938,6 +1180,40 @@ backup_tag() { # tag dry-run(0/1)  — runs against the LOCAL repo only
       say "browsers: ${#roots[@]} path(s)"
       restic "${args[@]}" "${roots[@]}" || rc=$?
       ;;
+    databases)
+      if in_vm && [ "${BAK_DB_IN_VM:-}" != 1 ]; then say "databases: skipped in VM (set BAK_DB_IN_VM=1 to override)"; return 10; fi
+      command -v docker >/dev/null 2>&1 || { say "databases: docker unavailable; skipped"; return 10; }
+      local ds=$STATE_DIR/databases-stage bytes max sr=0
+      rm -rf "$ds"; mkdir -p "$ds"; chmod 700 "$ds"
+      stage_databases "$ds" || sr=$?
+      if [ "$sr" -ne 0 ]; then rm -rf "$ds"; return "$sr"; fi
+      bytes=$(du -sb "$ds" | awk '{print $1}'); say "databases: staged $DB_FOUND dump(s), $(human_bytes "$bytes")"
+      max=$((${BAK_DB_MAX_MB:-800} * 1048576)); [ "$bytes" -le "$max" ] || warn "databases: staged size exceeds BAK_DB_MAX_MB=${BAK_DB_MAX_MB:-800}"
+      if [ "$DB_FOUND" -gt 0 ]; then restic "${args[@]}" "$ds" || rc=$?; fi
+      if [ "$DB_FAILED" -gt 0 ]; then warn "databases: $DB_FAILED dump(s)/listing(s) failed; the snapshot is incomplete"; [ "$rc" -ne 0 ] || rc=1; fi
+      ;;
+    downloads)
+      local dl=$STATE_DIR/downloads-stage list hash accepted total=0 size cap=${BAK_DOWNLOADS_MAX_FILE_MB:-100} max=$((${BAK_DOWNLOADS_MAX_MB:-1500} * 1048576))
+      downloads_candidates >"$STATE_DIR/downloads-candidates.txt"
+      hash=$(sed 's/^[0-9]*\t//' "$STATE_DIR/downloads-candidates.txt" | sha256sum | cut -d' ' -f1)
+      accepted=$(cat "$STATE_DIR/downloads-accepted" 2>/dev/null || true)
+      [ "$dry" = 1 ] || [ "$hash" = "$accepted" ] || die "downloads list not accepted; review 'bak downloads-candidates' then run 'bak downloads-accept'"
+      rm -rf "$dl"; mkdir -p "$dl"; list=$(mktemp "$STATE_DIR/list.XXXXXX")
+      while IFS=$'\t' read -r size p; do [ -n "$p" ] || continue; [ "$size" -le $((cap * 1048576)) ] || continue; total=$((total+size)); printf '%s\0' "$p" >>"$list"; done <"$STATE_DIR/downloads-candidates.txt"
+      [ "$total" -le "$max" ] || die "downloads candidates exceed BAK_DOWNLOADS_MAX_MB=${BAK_DOWNLOADS_MAX_MB:-1500}"
+      [ -s "$list" ] || { rm -f "$list"; say "downloads: no matching files"; return 10; }
+      rsync -a --from0 --files-from="$list" -- "$HOME/" "$dl/"; rm -f "$list"
+      say "downloads: staged $(human_bytes "$total")"; restic "${args[@]}" "$dl" || rc=$?
+      ;;
+    home)
+      local roots=() hp bytes max
+      for hp in "$HOME/.bash_history" "$HOME/.psql_history" "$HOME/.mysql_history" "$HOME/notes" "$HOME/ai-examples" "$HOME/security-audit-skill" "$HOME/setup-remote-win" "$HOME/Backups" "$HOME/clipboard"; do [ -e "$hp" ] && roots+=("$hp"); done
+      for hp in "$HOME"/*.mp4 "$HOME"/*.mkv "$HOME"/*.webm "$HOME"/*.gif; do [ -f "$hp" ] && roots+=("$hp"); done
+      [ "${#roots[@]}" -gt 0 ] || { say "home: no matching files"; return 10; }
+      bytes=$(du -sb "${roots[@]}" | awk '{s+=$1} END{print s+0}'); say "home: staged $(human_bytes "$bytes")"
+      max=$((${BAK_HOME_MAX_MB:-300} * 1048576)); [ "$bytes" -le "$max" ] || warn "home: size exceeds BAK_HOME_MAX_MB=${BAK_HOME_MAX_MB:-300}"
+      restic "${args[@]}" "${roots[@]}" || rc=$?
+      ;;
     tabs)
       local ts=$STATE_DIR/tabs-stage found=0 d rel
       command -v rsync >/dev/null 2>&1 || die "rsync required for the tabs set"
@@ -988,7 +1264,7 @@ cmd_run() {
   for a in "$@"; do
     case $a in
       --dry-run) dry=1 ;;
-      learnings|works|browsers|tabs|history|media) tags+=("$a") ;;
+      learnings|works|browsers|tabs|history|media|databases|downloads|home) tags+=("$a") ;;
       all) read -ra tags <<<"$ALL_TAGS" ;;
       *) die "run: unknown arg $a" ;;
     esac
@@ -1137,6 +1413,7 @@ push_tag() { # tag -> 0 ok, 1 failed (online but copy failed), 2 went offline, 3
 }
 
 cmd_push() {
+  vm_remote_blocked push && return 1
   setup_password
   [ -d "$LOCAL_REPO" ] || { say "push: no local repository yet, nothing to push"; return 0; }
   remote_cfg || { say "push: no remote configured"; return 0; }
@@ -1497,6 +1774,8 @@ keep_for() { # tag -> restic --keep-* args
     works)     echo "--keep-daily 14 --keep-weekly 8 --keep-monthly 12" ;;
     history)   echo "--keep-daily 14 --keep-weekly 8 --keep-monthly 12" ;;
     media)     echo "--keep-daily 7 --keep-weekly 4 --keep-monthly 6" ;;
+    databases) echo "--keep-daily 3 --keep-weekly 2" ;;
+    downloads|home) echo "--keep-weekly 4 --keep-monthly 3" ;;
     *)         echo "--keep-daily 14 --keep-weekly 8 --keep-monthly 12" ;;
   esac
 }
@@ -1686,7 +1965,9 @@ cmd_maintenance() {
   say "== local: forget + prune + check"
   (cmd_forget) || rc=$?
   (cmd_check) || rc=$?
-  if remote_cfg && remote_online; then
+  if vm_remote_blocked "maintenance (remote part)"; then
+    say "remote maintenance skipped (virtual machine)"
+  elif remote_cfg && remote_online; then
     exec 8>"$STATE_DIR/lock-remote"
     if flock -w "${BAK_MAINT_LOCK_WAIT:-3600}" 8; then   # wait for a running push rather than skipping
       RESTIC_REPOSITORY=$REMOTE_REPO restic unlock >/dev/null 2>&1 || true
@@ -1719,6 +2000,7 @@ cmd_maintenance() {
 }
 
 cmd_copy() { # optional second remote (e.g. Google Drive through rclone)
+  vm_remote_blocked copy && return 0
   setup_password; local_ready
   local r2=${BAK_REPOSITORY2:-$(tok restic_repository2)}
   [ -n "$r2" ] || { say "no second repository configured (BAK_REPOSITORY2 / token restic_repository2)"; return 0; }
@@ -1761,6 +2043,22 @@ adopt_status_line() { # tag
   [ -z "$gd" ] || say "    .git deferred: $gd repo(s) (bak adopt-git)"
 }
 
+status_secrets_line() { # one informational line about the secrets bundle; NEVER fails and never touches status's exit code
+  local se out rc=0
+  se=$(command -v secrets-export 2>/dev/null || true)
+  [ -n "$se" ] || { [ -x "$HOME/.local/bin/secrets-export" ] && se=$HOME/.local/bin/secrets-export || return 0; }
+  # Only call it when it knows --check (read, not run: an older secrets-export would start a real export).
+  grep -qF -e '--check' "$se" 2>/dev/null || return 0
+  out=$(timeout 20 "$se" --check 2>/dev/null </dev/null) || rc=$?
+  out=$(printf '%s' "$out" | tr '\n\t' '  ' | tr -cd '[:print:]' | cut -c1-200)
+  case $rc in
+    0) say "secrets bundle: up to date" ;;
+    1) say "secrets bundle stale${out:+: changed since the last export: $out} (run: secrets-export)" ;;
+    *) ;;   # unknown (not supported, timed out, crashed): say nothing
+  esac
+  return 0
+}
+
 cmd_status() {
   setup_password
   local stale=0 tag info ep id age lim n
@@ -1768,11 +2066,11 @@ cmd_status() {
   if [ -d "$LOCAL_REPO" ] && (use_local; restic cat config >/dev/null 2>&1); then
     use_local
     for tag in $ALL_TAGS; do
-      case $tag in works) lim=$STALE_WORKS ;; browsers) lim=$STALE_BROWSERS ;; media) lim=$STALE_MEDIA ;; history) lim=$STALE_HISTORY ;; *) lim=$STALE_LEARNINGS ;; esac
+      case $tag in works) lim=$STALE_WORKS ;; browsers) lim=$STALE_BROWSERS ;; media) lim=$STALE_MEDIA ;; history) lim=$STALE_HISTORY ;; databases) lim=$STALE_DATABASES ;; downloads|home) lim=$STALE_WEEKLY ;; *) lim=$STALE_LEARNINGS ;; esac
       info=$(latest_info "$tag")
       if [ -z "$info" ]; then
         say "  $tag: NO SNAPSHOT"
-        case $tag in browsers|media) ;; *) stale=1 ;; esac   # secondary sets never flag the run as stale on their own
+        case $tag in browsers|media|databases|downloads|home) ;; *) stale=1 ;; esac   # secondary sets (databases: only with docker; downloads: needs `bak downloads-accept`) never flag the run as stale on their own
         continue
       fi
       ep=${info%%$'\t'*}; id=${info#*$'\t'}; age=$(( $(now) - ep ))
@@ -1803,11 +2101,12 @@ cmd_status() {
   else
     say "remote: not configured (local-only)"
   fi
+  status_secrets_line || true
   local bt; bt=$(stamp browse-last.ts)
   if [ -n "$bt" ]; then say "browse: last push $(ago "$bt") ago"
   elif [ -e "$STATE_DIR/browse-push.log" ]; then say "browse: no successful push yet (see $STATE_DIR/browse-push.log)"
   else say "browse: not configured"; fi
-  adopt_status_line learnings; adopt_status_line works; adopt_status_line browsers; adopt_status_line tabs; adopt_status_line media
+  adopt_status_line learnings; adopt_status_line works; adopt_status_line browsers; adopt_status_line tabs; adopt_status_line media; adopt_status_line databases; adopt_status_line downloads; adopt_status_line home
   say "work not safely in git:"
   local r seen=0 dirty unp2 hasrem p
   mkdir -p "$STATE_DIR"
@@ -1838,6 +2137,27 @@ guard_target() {
   esac
 }
 
+snap_ids_novm() { # json on stdin -> ids of the snapshots WITHOUT the `vm` tag, oldest first (BAK_ADOPT_ALLOW_VM=1: all of them)
+  if [ "${BAK_ADOPT_ALLOW_VM:-}" = 1 ]; then snap_ids; return 0; fi
+  # restic prints time, ..., tags, ..., id per snapshot, in that order
+  { grep -oE '"time":"[^"]*"|"tags":\[[^]]*\]|"id":"[0-9a-f]{64}"' || true; } |
+    awk -F'"' '$2 == "time" { vm = 0; next } $2 == "tags" { if ($0 ~ /"vm"/) vm = 1; next } $2 == "id" && !vm { print $4 }'
+}
+
+adopt_ids() { # tag -> usable snapshot ids (oldest first) of the CURRENT repository: no `vm`-tagged ones, BAK_RESTORE_HOST honoured
+  local -a h=(); [ -z "${BAK_RESTORE_HOST:-}" ] || h=(--host "$BAK_RESTORE_HOST")
+  { restic --no-lock snapshots --tag "$1" ${h[@]+"${h[@]}"} --json 2>/dev/null || true; } | snap_ids_novm
+}
+
+restore_latest() { # tag target: restore the newest usable snapshot of tag (current repository) into target
+  local id; id=$(adopt_ids "$1" | tail -n1)
+  if [ -z "$id" ]; then
+    warn "no usable '$1' snapshot (snapshots made inside a VM are skipped; BAK_ADOPT_ALLOW_VM=1 allows them)"
+    return 1
+  fi
+  restic restore "$id" --target "$2"
+}
+
 pick_source() { # tag -> RESTIC_REPOSITORY = local when it has the tag, else remote
   local tag=$1
   case ${BAK_SOURCE:-auto} in
@@ -1846,7 +2166,7 @@ pick_source() { # tag -> RESTIC_REPOSITORY = local when it has the tag, else rem
   esac
   if [ -d "$LOCAL_REPO" ]; then
     use_local
-    if [ -n "$(local_ids "$tag" | head -n1)" ]; then say "source: local"; return 0; fi
+    if [ -n "$(adopt_ids "$tag" | head -n1)" ]; then say "source: local"; return 0; fi
   fi
   use_remote || die "no local snapshots for '$tag' and no remote configured"
   remote_online || die "no local snapshots for '$tag' and the remote is unreachable"
@@ -1854,13 +2174,12 @@ pick_source() { # tag -> RESTIC_REPOSITORY = local when it has the tag, else rem
 }
 
 cmd_restore() {
-  [ $# -ge 2 ] || die "usage: bak restore <learnings|works|browsers|tabs|history|media> <dir> [snapshot]"
+  [ $# -ge 2 ] || die "usage: bak restore <learnings|works|browsers|tabs|history|media|databases|downloads|home> <dir> [snapshot]"
   local tag=$1 dir=$2 snap=${3:-latest}
   guard_target "$dir"; mkdir -p "$dir"
   setup_password; pick_source "$tag"
-  local -a f=(--tag "$tag"); [ -n "${BAK_RESTORE_HOST:-}" ] && f+=(--host "$BAK_RESTORE_HOST")
   if [ "$snap" = latest ]; then
-    restic restore latest "${f[@]}" --target "$dir"
+    restore_latest "$tag" "$dir"
   else
     restic restore "$snap" --target "$dir"
   fi
@@ -1981,6 +2300,12 @@ git_clone_rows() { # rows-tsv failed-out-tsv -> clones every row whose dest has 
     if git_clone_one "$dest" "$name" "$url" "$br" "$sha" </dev/null; then ok=$((ok + 1))
     else printf '%s\t%s\t%s\t%s\t%s\n' "$dest" "$name" "$url" "$br" "$sha" >>"$failed.new" || warn "works git: cannot record the failure of $dest"; fi
   done <"$rows"
+  # Merge, do not overwrite: earlier failures (tier 1 clones) stay listed until their .git exists; a path in both is listed once.
+  if [ -s "$failed" ]; then
+    awk -F'\t' 'FILENAME == ARGV[1] { seen[$1] = 1; next } !($1 in seen)' "$failed.new" "$failed" |
+      while IFS= read -r old; do [ -e "${old%%$'\t'*}/.git" ] || printf '%s\n' "$old"; done >>"$failed.new" ||
+      warn "works git: cannot merge the earlier failures of $failed"
+  fi
   mv -f "$failed.new" "$failed" || warn "works git: cannot write $failed"
   printf '%s %s\n' "$ok" "$n"
   [ "$ok" -eq "$n" ]
@@ -1999,7 +2324,6 @@ adopt_works_git() { # restored-old-home old-home-path: re-clone the .git of repo
   local root=$1 old=$2 tsv r name url br sha dest nd=0
   local rel_state=${STATE_DIR#"$HOME"/}
   local all=$STATE_DIR/adopt-git-remotes.tsv def=$STATE_DIR/adopt-git-deferred.tsv failed=$STATE_DIR/adopt-git-failed.tsv
-  rm -f "$failed"   # this run's result only (the adopt status file reports it)
   for tsv in "$root/$rel_state/git-remotes.tsv" "$root/.local/state/bak/git-remotes.tsv"; do [ -f "$tsv" ] && break; done
   [ -f "$tsv" ] || { say "works git: no git-remotes.tsv in this snapshot (older backup: .git was always included)"; return 0; }
   command -v git >/dev/null 2>&1 || { warn "works git: git not installed; dropped .git dirs not re-cloned (later: bak adopt-git --all)"; }
@@ -2073,12 +2397,86 @@ cmd_adopt_git() { # [--all]: clone the deferred repos (or every recorded repo st
   return "$rc"
 }
 
+merge_claude_mcp() { # restored-json current-json: add the restored mcpServers entries the current file lacks (current entries always win).
+  # Missing current file: the restored one is copied. Unreadable/invalid JSON on either side, or a non-object mcpServers: the current
+  # file is left untouched. Before a change the current file is copied to <file>.pre-merge (an older copy is kept as .pre-merge.<epoch>);
+  # the new file is written atomically with the old file's mode (it can hold tokens).
+  command -v python3 >/dev/null 2>&1 || { warn "mcpServers merge skipped: python3 missing"; return 0; }
+  python3 -I - "$1" "$2" <<'PY'
+import json, os, shutil, sys, time
+src, dst = sys.argv[1:3]
+def note(m): print('mcp merge: ' + m, file=sys.stderr)
+def load(p):
+    with open(p, encoding='utf-8') as f: d = json.load(f)
+    if not isinstance(d, dict): raise ValueError('not a JSON object')
+    return d
+try: restored = load(src)
+except Exception as e: note('restored file unusable (%s); %s left untouched' % (type(e).__name__, dst)); sys.exit(0)
+rs = restored.get('mcpServers')
+if not isinstance(rs, dict) or not rs: sys.exit(0)
+if not os.path.exists(dst):
+    shutil.copy2(src, dst); os.chmod(dst, 0o600); print('mcp merge: %s did not exist; restored copy installed' % dst); sys.exit(0)
+try: current = load(dst)
+except Exception as e: note('%s is not valid JSON (%s); left untouched' % (dst, type(e).__name__)); sys.exit(0)
+cs = current.get('mcpServers', {})
+if not isinstance(cs, dict): note('mcpServers in %s is not an object; left untouched' % dst); sys.exit(0)
+add = [k for k in rs if k not in cs]
+if not add: sys.exit(0)
+bak = dst + '.pre-merge'
+if os.path.exists(bak): bak += '.%d' % int(time.time())
+shutil.copy2(dst, bak)
+for k in add: cs[k] = rs[k]
+current['mcpServers'] = cs
+tmp = '%s.tmp.%d' % (dst, os.getpid())
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, os.stat(dst).st_mode & 0o777)
+with os.fdopen(fd, 'w', encoding='utf-8') as f:
+    json.dump(current, f, indent=2, ensure_ascii=False); f.write('\n'); f.flush(); os.fsync(f.fileno())
+os.replace(tmp, dst)
+print('mcp merge: added %d mcpServers entr%s (%s); previous file kept as %s' % (len(add), 'y' if len(add) == 1 else 'ies', ', '.join(add), bak))
+PY
+}
+
+adopt_no_snapshot() { # tag -> 0 only when it is certain that neither the local nor the (reachable) remote repository has a usable snapshot
+  local tag=$1
+  if [ "${BAK_SOURCE:-auto}" != remote ] && [ -d "$LOCAL_REPO" ]; then
+    use_local; restic cat config >/dev/null 2>&1 || return 1   # unreadable repository (wrong password, damaged): a real error
+    [ -z "$(adopt_ids "$tag" | head -n1)" ] || return 1
+  fi
+  [ "${BAK_SOURCE:-auto}" != local ] || return 0
+  use_remote || return 0          # no remote configured: nothing more to look at
+  remote_online || return 1       # cannot tell: let the restore report it as a real error
+  restic cat config >/dev/null 2>&1 || return 1
+  [ -z "$(adopt_ids "$tag" | head -n1)" ]
+}
+
 adopt_once() { # one restore+merge attempt; run in a subshell (die only ends the attempt)
   local tag=$1 tmp old marker c stg
   tmp=$(mktemp -d "$STATE_DIR/adopt.XXXXXX"); TMPDIRS+=("$tmp"); trap cleanup EXIT   # subshell: traps are not inherited
+  case $tag in databases|downloads|home)
+    if adopt_no_snapshot "$tag"; then
+      say "$tag: no snapshot to restore (this set has not been backed up yet); nothing to do"
+      return 0
+    fi ;;
+  esac
   pick_source "$tag"
-  local -a f=(--tag "$tag"); [ -n "${BAK_RESTORE_HOST:-}" ] && f+=(--host "$BAK_RESTORE_HOST")
-  restic restore latest "${f[@]}" --target "$tmp" || die "restore failed"
+  restore_latest "$tag" "$tmp" || die "restore failed"
+  # databases / downloads are staged copies: they need no old-home marker, the staging dir is found by name.
+  case $tag in
+    databases)
+      stg=$(find "$tmp" -type d -name databases-stage -print -quit)
+      [ -n "$stg" ] || die "databases: the snapshot has no databases-stage directory"
+      rm -rf "$STATE_DIR/restored/databases"; mkdir -p "$STATE_DIR/restored"
+      cp -a "$stg" "$STATE_DIR/restored/databases"; chmod -R u+rwX,go-rwx "$STATE_DIR/restored"
+      say "databases: dumps restored to $STATE_DIR/restored/databases (NOT loaded; load them with: bak db-load)"
+      return 0 ;;
+    downloads)
+      stg=$(find "$tmp" -type d -name downloads-stage -print -quit)
+      [ -n "$stg" ] || die "downloads: the snapshot has no downloads-stage directory"
+      mkdir -p "$HOME"
+      (cd "$stg" && tar -cf - .) | (cd "$HOME" && tar -xf - --skip-old-files) || die "downloads: merge failed"
+      say "adopted downloads into $HOME (existing files kept)"
+      return 0 ;;
+  esac
   # The marker is only trusted at the exact state-dir path of the backed-up home ($tmp/<top>/<name>/.local/state/bak/...),
   # never at an arbitrary */staging/meta/home inside a restored project (a cloned repo could plant one).
   marker=$(find "$tmp" -maxdepth 8 -type f -path "$tmp/*/*/.local/state/bak/staging/meta/home" -print -quit)
@@ -2102,18 +2500,33 @@ adopt_once() { # one restore+merge attempt; run in a subshell (die only ends the
   if [ "$tag" = browsers ]; then
     adopt_browsers "$tmp$old"
     # the hourly tabs set is newer than the closed-browser snapshot: overlay it (best effort)
-    local tt tf=(--tag tabs); tt=$(mktemp -d "$STATE_DIR/adopt.XXXXXX"); TMPDIRS+=("$tt")
-    [ -n "${BAK_RESTORE_HOST:-}" ] && tf+=(--host "$BAK_RESTORE_HOST")
-    if ( pick_source tabs; restic restore latest "${tf[@]}" --target "$tt" >/dev/null 2>&1 ); then adopt_tabs "$tt$old"
+    local tt; tt=$(mktemp -d "$STATE_DIR/adopt.XXXXXX"); TMPDIRS+=("$tt")
+    if ( pick_source tabs; restore_latest tabs "$tt" >/dev/null 2>&1 ); then adopt_tabs "$tt$old"
     else say "tabs: no tabs snapshot to overlay"; fi
   elif [ "$tag" = tabs ]; then
     adopt_tabs "$tmp$old"
   else
     (cd "$tmp$old" && tar -cf - --exclude=./.local/state .) | (cd "$HOME" && tar -xf - --skip-old-files) || die "merge failed"
+    if [ "$tag" = learnings ] && [ -f "$tmp$old/.claude.json" ]; then merge_claude_mcp "$tmp$old/.claude.json" "$HOME/.claude.json" || warn "~/.claude.json mcpServers merge failed (the current file was left as it was)"; fi
     [ "$tag" != works ] || adopt_works_git "$tmp$old" "$old" || warn "works git: re-clone step failed (working trees are restored)"
   fi
   say "adopted $tag into $HOME (existing files kept)"
   # claude-mem is retired: older snapshots may still carry _staging/claude-mem; it is intentionally not restored.
+  if [ "$tag" = learnings ] && [ -f "$tmp/_staging/agent-skills/skills-manifest.json" ]; then
+    # the reinstall happens in install/89-agent-skills.sh (best effort, only skills that are missing)
+    rm -rf "$STATE_DIR/restored/agent-skills"; mkdir -p "$STATE_DIR/restored"
+    cp -a "$tmp/_staging/agent-skills" "$STATE_DIR/restored/agent-skills"; chmod -R u+rwX,go-rwx "$STATE_DIR/restored"
+    say "agent skills: manifest restored to $STATE_DIR/restored/agent-skills (reinstall: install module agent-skills)"
+  fi
+  if [ "$tag" = learnings ] && [ -d "$tmp/_staging/agent-sqlite" ]; then
+    # consistent SQLite copies of the agent databases: put back only what is not there (a fresh machine's own file wins)
+    local sq rel
+    while IFS= read -r -d '' sq; do
+      rel=${sq#"$tmp/_staging/agent-sqlite/"}
+      if [ -e "$HOME/$rel" ]; then say "agent sqlite: $rel exists; kept"; continue; fi
+      mkdir -p "$(dirname "$HOME/$rel")" && cp -p "$sq" "$HOME/$rel" && say "agent sqlite: restored $rel"
+    done < <(find "$tmp/_staging/agent-sqlite" -type f -print0)
+  fi
   if [ -d "$tmp/_staging/hindsight" ]; then
     # Never loaded into a database automatically: the files are handed over with the exact commands (RESTORE.txt).
     rm -rf "$STATE_DIR/restored/hindsight"; mkdir -p "$STATE_DIR/restored"
@@ -2127,13 +2540,23 @@ write_status() { # file k=v...
   local f=$1; shift; printf '%s\n' "$@" >"$f.new"; mv "$f.new" "$f"
 }
 
+adopt_write_done() { # tag status-file log-file: state=done (+ the git_* lines; failed .git clones are named in the state)
+  local tag=$1 st=$2 log=$3 gf
+  write_status "$st" "state=done" "finished=$(now)" "log=$log" $(adopt_git_status_lines "$tag")
+  gf=$(adopt_git_status_lines "$tag" | sed -n 's/^git_failed_count=//p')
+  if [ -n "$gf" ]; then
+    write_status "$st" "state=done; works git: $gf .git clone(s) failed (retry: bak adopt-git --all)" "finished=$(now)" "log=$log" \
+      $(adopt_git_status_lines "$tag")
+  fi
+}
+
 cmd_adopt() {
   local tag=learnings bg=0 child=0 a
   for a in "$@"; do
     case $a in
       --background) bg=1 ;;
       --child) child=1 ;;
-      learnings|works|browsers|tabs|media) tag=$a ;;
+      learnings|works|browsers|tabs|media|databases|downloads|home) tag=$a ;;
       *) die "adopt: unknown arg $a" ;;
     esac
   done
@@ -2164,16 +2587,28 @@ cmd_adopt() {
       warn "adopt $tag attempt $attempt failed; retry in ${delay}s"
       sleep "$delay"; delay=$((delay * 2)); attempt=$((attempt + 1))
     done
-    write_status "$st" "state=done" "finished=$(now)" "log=$log" $(adopt_git_status_lines "$tag")
-    local gf; gf=$(adopt_git_status_lines "$tag" | sed -n 's/^git_failed_count=//p')
-    if [ -n "$gf" ]; then
-      write_status "$st" "state=done; works git: $gf .git clone(s) failed (retry: bak adopt-git --all)" "finished=$(now)" "log=$log" \
-        $(adopt_git_status_lines "$tag")
-    fi
+    adopt_write_done "$tag" "$st" "$log"
     return 0
   fi
-  adopt_once_fg() { ( set -e; adopt_once "$tag" ); }
-  adopt_once_fg || return
+  # Foreground: the same bounded retry as the background child (BAK_ADOPT_FG_RETRIES, default 3, backoff BAK_ADOPT_FG_DELAY
+  # seconds doubling, default 5) and the same status file, so a failed restore shows in `bak status` and can be re-run.
+  mkdir -p "$STATE_DIR"
+  exec 7>"$STATE_DIR/lock-adopt-$tag"
+  flock -n 7 || { say "adopt $tag is already running (bak status)"; return 0; }
+  write_status "$st" "state=running" "pid=$$" "started=$(now)" "log=$log"
+  local attempt=1 delay=${BAK_ADOPT_FG_DELAY:-5} max=${BAK_ADOPT_FG_RETRIES:-3} rc
+  while :; do
+    set +e; ( set -e; adopt_once "$tag" ); rc=$?; set -e
+    [ "$rc" -eq 0 ] && break
+    if [ "$attempt" -ge "$max" ]; then
+      write_status "$st" "state=failed (rc=$rc after $attempt attempts; re-run: bak adopt $tag)" "finished=$(now)" "log=$log"
+      printf '%s adopt %s (foreground) failed rc=%s after %s attempts\n' "$(date '+%F %T')" "$tag" "$rc" "$attempt" >>"$log" 2>/dev/null || true
+      return "$rc"
+    fi
+    warn "adopt $tag attempt $attempt of $max failed; retry in ${delay}s"
+    sleep "$delay"; delay=$((delay * 2)); attempt=$((attempt + 1))
+  done
+  adopt_write_done "$tag" "$st" "$log"
   # the restore itself worked; failed .git clones (listed above) still make the command fail
   [ "$tag" != works ] || ! git_failed_summary "$STATE_DIR/adopt-git-failed.tsv" >/dev/null
 }
@@ -2333,6 +2768,10 @@ main() {
     restore) cmd_restore "$@" ;;
     adopt) cmd_adopt "$@" ;;
     adopt-git) cmd_adopt_git "$@" ;;
+    downloads-candidates) cmd_downloads_candidates ;;
+    db-load) cmd_db_load "$@" ;;
+    mcp-merge) [ $# -eq 2 ] || die "usage: bak mcp-merge <restored .claude.json> <current .claude.json>"; merge_claude_mcp "$1" "$2" ;;
+    downloads-accept) cmd_downloads_accept ;;
     drill) cmd_drill ;;
     r2-setup) cmd_r2_setup "$@" ;;
     r2-size) cmd_r2_size ;;

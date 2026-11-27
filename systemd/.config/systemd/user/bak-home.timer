@@ -1,0 +1,11 @@
+[Unit]
+Description=bak: weekly small home files backup
+
+[Timer]
+OnCalendar=Sat *-*-* 04:30:00
+RandomizedDelaySec=900
+Persistent=true
+Unit=bak-home.service
+
+[Install]
+WantedBy=timers.target

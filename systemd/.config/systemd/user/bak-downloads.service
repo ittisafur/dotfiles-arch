@@ -1,0 +1,9 @@
+[Unit]
+Description=bak: user-selected Downloads files
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/bak run downloads
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=3h

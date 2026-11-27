@@ -1,0 +1,11 @@
+[Unit]
+Description=bak: daily local database backup
+
+[Timer]
+OnCalendar=*-*-* 03:40:00
+RandomizedDelaySec=600
+Persistent=true
+Unit=bak-databases.service
+
+[Install]
+WantedBy=timers.target

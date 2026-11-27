@@ -4,7 +4,8 @@
 #                       BACKGROUND (detached, logged; progress in `bak status`) so main.sh never waits on a
 #                       multi-GB download. Existing files are never overwritten; 
 #   BACKUP_NO_SYSTEMD=1 skip enabling timers (containers, WSL without a user manager)
-#   BACKUP_PUSH_IN_VM=1 enable bak-push.timer even inside a VM (by default a VM never pushes to the remote)
+#   BACKUP_PUSH_IN_VM=1 enable bak-push.timer even inside a VM (by default a VM never pushes to the remote: `bak push` and
+#                       sync-shutdown refuse there too, and VM snapshots carry the tag `vm` so a real restore never picks them)
 # Needs ~/.tokens/.restic_password. The remote (R2) is optional: without ~/.tokens/.restic_repository
 # the backups are local-only and `bak push` no-ops. Nothing here blocks on the network.
 
@@ -55,11 +56,11 @@ install_backup() {
     return 0
   fi
   if systemctl --user daemon-reload 2>/dev/null; then
-    _timers="bak-learnings.timer bak-works.timer bak-tabs.timer bak-history.timer bak-browsers.timer bak-media.timer bak-push.timer bak-maintenance.timer"
+    _timers="bak-learnings.timer bak-works.timer bak-tabs.timer bak-history.timer bak-browsers.timer bak-media.timer bak-databases.timer bak-downloads.timer bak-home.timer bak-push.timer bak-maintenance.timer"
     _in_vm=
     if [ -z "${BACKUP_PUSH_IN_VM:-}" ] && command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet; then
       _in_vm=1
-      _timers="bak-learnings.timer bak-works.timer bak-tabs.timer bak-history.timer bak-browsers.timer bak-media.timer bak-maintenance.timer"
+      _timers="bak-learnings.timer bak-works.timer bak-tabs.timer bak-history.timer bak-browsers.timer bak-media.timer bak-databases.timer bak-downloads.timer bak-home.timer bak-maintenance.timer"
       log "virtual machine detected: bak-push.timer not enabled so a test VM cannot write to the real remote (BACKUP_PUSH_IN_VM=1 to override)"
     fi
     # shellcheck disable=SC2086

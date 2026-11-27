@@ -11,6 +11,9 @@
 #   adopt-git    (tier 2)              `bak adopt-git`: clones the repos restore-work deferred (idempotent).
 #   restore-rest (tier 2)              browsers (+ keyring, moved in whole) and media, in the background.
 #   first-backup (tier 2, after project-deps)  local `bak run` of the finished state (see install_first_backup).
+# A foreground `bak adopt` retries itself (BAK_ADOPT_FG_RETRIES, default 3) and writes adopt-<tag>.status, so a failed restore shows
+# in `bak status` and is re-run with the same command. Snapshots made inside a VM carry the tag `vm` and are never restored
+# (BAK_ADOPT_ALLOW_VM=1 allows them); BAK_RESTORE_HOST still picks another host's snapshots.
 # main.sh runs the `backup` module with BACKUP_ADOPT=0; the adopts live here so tier 1 never waits on them.
 # Every failure is reported (the module returns non-zero) so it lands in FAIL_LIST / the tier-2 notification.
 
@@ -46,7 +49,7 @@ install_restore_work() {
   _bak=$(_bak_bin)
   _rfail=0
   log "restore: learnings (foreground)"
-  "$_bak" adopt learnings || { warn "adopt learnings failed (re-run: bak adopt learnings)"; _rfail=1; }
+  "$_bak" adopt learnings || { warn "adopt learnings failed after retries (bak status; re-run: bak adopt learnings)"; _rfail=1; }
   BAK_ADOPT_GIT_DEFER=${BAK_ADOPT_GIT_DEFER:-$(restore_git_defer_globs)}
   export BAK_ADOPT_GIT_DEFER
   log "restore: deferring third-party clones to tier 2 (adopt-git): $BAK_ADOPT_GIT_DEFER"
@@ -55,7 +58,7 @@ install_restore_work() {
     warn "works is restoring in the background: bak status"
   else
     log "restore: works (foreground: .env files, non-git dirs, unpushed git state)"
-    "$_bak" adopt works || { warn "adopt works failed (re-run: bak adopt works)"; _rfail=1; }
+    "$_bak" adopt works || { warn "adopt works failed or some .git clones failed (bak status; re-run: bak adopt works / bak adopt-git --all)"; _rfail=1; }
   fi
   [ "$_rfail" -eq 0 ]
 }
@@ -74,6 +77,15 @@ install_restore_rest() {
   # Browser profiles + keyring are moved in whole; an existing fresh profile/keyring is moved aside as *.pre-adopt.<ts>.
   BAK_ADOPT_REPLACE_BROWSERS=1 "$_bak" adopt browsers --background || { warn "could not start the browsers restore"; _rfail=1; }
   "$_bak" adopt media --background || { warn "could not start the media restore"; _rfail=1; }
+  "$_bak" adopt downloads --background || { warn "could not start the downloads restore"; _rfail=1; }
+  "$_bak" adopt home --background || { warn "could not start the home restore"; _rfail=1; }
+  # Database dumps: `adopt databases` only stages them under <state>/restored/databases; `bak db-load` then loads each one into
+  # its RUNNING container, and only into a database that is missing or verifiably empty (never over data; a failed check = skip).
+  "$_bak" adopt databases || { warn "could not restore database dumps (bak adopt databases)"; _rfail=1; }
+  "$_bak" db-load || { warn "database load incomplete (bak db-load; dumps stay in <state>/restored/databases)"; _rfail=1; }
+  if command -v hindsight-restore-from-bak >/dev/null 2>&1; then
+    if docker ps --format '{{.Names}}' 2>/dev/null | grep -q 'hindsight'; then hindsight-restore-from-bak || warn "hindsight restore failed"; else log "Hindsight stack is down; when ready run: hindsight-restore-from-bak"; fi
+  fi
   warn "browsers restore in the background: keep browsers closed until 'bak status' shows it done, then log out/in once (keyring)"
   [ "$_rfail" -eq 0 ]
 }

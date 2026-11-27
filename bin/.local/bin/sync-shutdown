@@ -7,6 +7,7 @@
 #   SYNC_SHUTDOWN_DRY=1          print every step, close/stop nothing
 #   SYNC_SHUTDOWN_SYNC_ONLY=1    really snapshot + push, but close no windows and do not power off (test)
 #   BAK_PUSH_DEFER_BYTES=838860800   if pending upload estimate exceeds this (800 MiB), skip blocking push
+#   BACKUP_PUSH_IN_VM=1          a virtual machine REFUSES to run (it must never push to the real remote) unless this is set
 #
 # Trace log (append-only, always on disk — use this after a shutdown/reboot):
 #   ~/.local/state/bak/sync-shutdown.log   (override dir with BAK_STATE_DIR)
@@ -20,6 +21,12 @@ ACTION=poweroff; RUN=0
 for a in "$@"; do
   case $a in poweroff|reboot) ACTION=$a ;; --run) RUN=1 ;; *) echo "usage: sync-shutdown [poweroff|reboot]" >&2; exit 2 ;; esac
 done
+# A VM never writes to the real remote (same rule as install/93-backup.sh and `bak push`): refuse before anything is closed.
+if [ "${BACKUP_PUSH_IN_VM:-}" != 1 ] && command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet; then
+  echo "sync-shutdown: REFUSED: this is a virtual machine and must not push to the real remote (BACKUP_PUSH_IN_VM=1 overrides; or just: systemctl $ACTION)" >&2
+  command -v notify-send >/dev/null 2>&1 && notify-send -a bak "sync-shutdown refused" "Virtual machine: no push to the real remote. Use systemctl $ACTION, or BACKUP_PUSH_IN_VM=1" 2>/dev/null || true
+  exit 1
+fi
 DEADLINE=${SYNC_SHUTDOWN_DEADLINE:-300}
 DRY=${SYNC_SHUTDOWN_DRY:-}
 SYNC_ONLY=${SYNC_SHUTDOWN_SYNC_ONLY:-}
@@ -38,7 +45,7 @@ if [ "$RUN" = 0 ]; then
   exec systemd-run --user --collect --quiet --unit="sync-shutdown-$(date +%s)-$RANDOM" \
     --property=RuntimeMaxSec=$((DEADLINE + 180)) --setenv=PATH --setenv=HYPRLAND_INSTANCE_SIGNATURE --setenv=OMARCHY_PATH \
     --setenv=SYNC_SHUTDOWN_DEADLINE="$DEADLINE" --setenv=BAK_PUSH_DEFER_BYTES="$DEFER" \
-    --setenv=SYNC_SHUTDOWN_SYNC_ONLY --setenv=SYNC_SHUTDOWN_DRY --setenv=BAK_BIN --setenv=BAK_STATE_DIR \
+    --setenv=SYNC_SHUTDOWN_SYNC_ONLY --setenv=SYNC_SHUTDOWN_DRY --setenv=BAK_BIN --setenv=BAK_STATE_DIR --setenv=BACKUP_PUSH_IN_VM \
     "$0" "$ACTION" --run
 fi
 
@@ -131,7 +138,7 @@ else
   fi
 
   if [ -z "$DRY" ]; then
-    log "$("$BAK" status 2>&1 | grep -E 'last successful push|not yet pushed: [1-9]' | tr '\n' ';')"
+    log "$("$BAK" status 2>&1 | grep -E 'last successful push|not yet pushed: [1-9]|secrets bundle' | tr '\n' ';')"
   fi
 fi
 

@@ -1,0 +1,9 @@
+[Unit]
+Description=bak: small loose home files
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/bak run home
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=3h

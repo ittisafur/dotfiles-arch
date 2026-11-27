@@ -925,6 +925,12 @@ else
 fi
 
 if sh "$DOTFILES_ROOT/install/tests/bak-chunker.sh"; then ok "bak chunker alignment + push guard"; else bad "bak chunker alignment + push guard"; fi
+if [ -f "$DOTFILES_ROOT/install/tests/secrets.sh" ]; then if sh "$DOTFILES_ROOT/install/tests/secrets.sh" >/dev/null 2>&1; then ok "secrets bundle: allowlist, stamp, passphrase file"; else bad "secrets bundle: allowlist, stamp, passphrase file"; fi; fi
+if [ -f "$DOTFILES_ROOT/install/tests/drift.sh" ]; then if sh "$DOTFILES_ROOT/install/tests/drift.sh" >/dev/null 2>&1; then ok "config drift: mise/shell.json/git/hooks stow"; else bad "config drift: mise/shell.json/git/hooks stow"; fi; fi
+if [ -f "$DOTFILES_ROOT/install/tests/apps.sh" ]; then if sh "$DOTFILES_ROOT/install/tests/apps.sh" >/dev/null 2>&1; then ok "apps/devtools groups"; else bad "apps/devtools groups"; fi; fi
+if [ -f "$DOTFILES_ROOT/install/tests/coverage.sh" ]; then if sh "$DOTFILES_ROOT/install/tests/coverage.sh" >/dev/null 2>&1; then ok "bak coverage: databases, downloads, home, agent state"; else bad "bak coverage: databases, downloads, home, agent state"; fi; fi
+if [ -f "$DOTFILES_ROOT/install/tests/restore.sh" ]; then if sh "$DOTFILES_ROOT/install/tests/restore.sh" >/dev/null 2>&1; then ok "bak restore robustness"; else bad "bak restore robustness"; fi; fi
+if [ -f "$DOTFILES_ROOT/install/tests/vmrig.sh" ]; then if sh "$DOTFILES_ROOT/install/tests/vmrig.sh" >/dev/null 2>&1; then ok "VM rig: parity, feeder, a2z dry run"; else bad "VM rig: parity, feeder, a2z dry run"; fi; fi
 
 if [ "$fail" -ne 0 ]; then
   printf '\n%s\n' "tests FAILED"

@@ -36,7 +36,7 @@ TIER2_MODULES="hypr bar apps trackers tailscale remote-wsl passwords devtools ju
 # Critical modules abort the run when they fail.
 CRITICAL="deps dirs dotfiles"
 # Things no installer can do for you; printed at the end of tier 1 and in the tier-2 notification.
-MANUAL_LOGINS="gcloud auth login (x3: see install/README.md) | aws sso login | vercel login | railway login | firebase login | docker login | sudo tailscale up | bw login | log out/in once (docker group)"
+MANUAL_LOGINS="gcloud auth login (x3: see install/README.md) | aws sso login | vercel login | railway login | firebase login | docker login | sudo tailscale up | bw login | log out/in once (docker group; safe for tier 2 while linger is on: loginctl enable-linger ${USER:-$(id -un)})"
 # Environment handed to the tier-2 unit (systemd-run does not inherit the caller's environment).
 TIER2_ENV="FORCE SKIP ONLY BAK_ADOPT_GIT_DEFER RESTORE_WORKS_BACKGROUND SUDO_NOPASSWD HERMES_DEFAULT BACKUP_NO_SYSTEMD BACKUP_PUSH_IN_VM FIRST_BACKUP_IN_VM FIRST_BACKUP_TIMEOUT FIRST_BACKUP_TAGS BAK_STATE_DIR FORCE_DB_RESET REPOS_FILE REPOS_CLASSES TAILSCALE_AUTHKEY BOOT_REPO BOOT_AGENT_PREFIX BOOT_AGENT_NO_PKG PROJECT_DEPS_ROOTS PROJECT_DEPS_TIMEOUT PROJECT_DEPS_DEPTH PROJECT_DEPS_ALL REMOTE_WSL_HOST REMOTE_WSL_USER WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP LANG"
 
@@ -188,6 +188,26 @@ write_tier2_status() { # key=value ...
   mv -f "$_st" "$TIER2_STATUS"
 }
 
+# enable_linger: tier 2 runs as a systemd --user unit; without linger the user manager (and the unit) is stopped when the last
+# login session ends (log out/in, a reboot before it finishes). Own user, no password needed (polkit). Never fatal.
+enable_linger() {
+  _lu=${USER:-$(id -un)}
+  if ! command -v loginctl >/dev/null 2>&1; then
+    warn "loginctl not found: cannot enable linger; do not log out until tier 2 is done"
+    return 0
+  fi
+  if [ "$(loginctl show-user "$_lu" -p Linger --value 2>/dev/null || true)" = yes ]; then
+    log "linger already enabled for $_lu"
+    return 0
+  fi
+  if loginctl enable-linger "$_lu" 2>/dev/null; then
+    log "linger enabled for $_lu: tier 2 survives a log out/in"
+  else
+    warn "could not enable linger: tier 2 stops if you log out. Run this by hand, then it is safe:  loginctl enable-linger $_lu"
+  fi
+  return 0
+}
+
 # launch_tier2: hand tier 2 to a transient user unit. Returns 1 when it has to run in the foreground.
 launch_tier2() {
   if ! command -v systemd-run >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; then
@@ -200,6 +220,7 @@ launch_tier2() {
     warn "tier 2 runs in the FOREGROUND now (it takes a while; Ctrl-C stops it, re-run with TIER=2 ./install/main.sh)"
     return 1
   fi
+  enable_linger
   _ts=$(date +%Y%m%d-%H%M%S)
   _unit="dotfiles-tier2-$_ts"
   _log2="$LOG_DIR/tier2-$_ts.log"

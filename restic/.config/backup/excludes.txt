@@ -68,6 +68,35 @@ wp-includes
 **/WPprojects/storage-*/wp-content/themes/*
 !**/WPprojects/storage-*/wp-content/themes/*-child
 **/home-reading-helper-backend/kubectl
+# Agent-state credentials (learnings set). Scoped to the agent homes on purpose: a global *auth*/*token*/*credential*
+# would silently drop src/auth/, tokens.css, credentials helpers... from the works backup. Under .codex/.hermes/.cursor
+# every nested file is covered; under .claude only the top level and hooks (projects/ names derive from project paths).
+**/.codex/*auth*
+**/.codex/**/*auth*
+**/.codex/*token*
+**/.codex/**/*token*
+**/.codex/*credential*
+**/.codex/**/*credential*
+**/.hermes/.env*
+**/.hermes/*auth*
+**/.hermes/**/*auth*
+**/.hermes/*token*
+**/.hermes/**/*token*
+**/.hermes/*credential*
+**/.hermes/**/*credential*
+**/.cursor/*auth*
+**/.cursor/**/*auth*
+**/.cursor/*token*
+**/.cursor/**/*token*
+**/.cursor/*credential*
+**/.cursor/**/*credential*
+**/.claude/.credentials.json
+**/.claude/*auth*
+**/.claude/*token*
+**/.claude/*credential*
+**/.claude/hooks/*auth*
+**/.claude/hooks/*token*
+**/.claude/hooks/*credential*
 # NOT excluded on purpose: every lockfile/manifest (package.json, *-lock.*, yarn.lock, bun.lock*, uv.lock,
 # poetry.lock, requirements*.txt, pyproject.toml, Cargo.*, go.mod/go.sum, composer.*, Gemfile*) stays in the snapshot.
 # .git dirs of fully pushed repos are excluded dynamically (bak writes <state>/git-excludes.txt before each works run).
