@@ -259,6 +259,7 @@ finish_tier2() {
     log "==== install/test.sh (full) ===="
     if TEST_TIER=all "$INSTALL_DIR/test.sh"; then _tests="tests passed"; else _tests="tests FAILED (see log)"; fi
   fi
+  dismiss_resolved_first_run_notices
   if command -v notify-send >/dev/null 2>&1; then
     if [ "$_state" = done ]; then _title="dotfiles: tier 2 done"; _urg=normal; else _title="dotfiles: tier 2 finished with failures"; _urg=critical; fi
     _body="${FAIL_LIST:+failed:$FAIL_LIST

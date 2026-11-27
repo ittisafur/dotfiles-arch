@@ -191,3 +191,17 @@ sudo_session_end() {
 # Backwards-compatible names (used by install/vm/setup-host.sh).
 sudo_keepalive() { sudo_session_begin; }
 sudo_keepalive_stop() { sudo_session_end; }
+
+# Omarchy posts first-login notices ("Setup Git", "Set your default agent") that stay up until dismissed, even after
+# this installer has set the identity / default agent. Dismiss only the ones that are really resolved; best effort,
+# needs the desktop session (the tier-2 unit passes its environment through).
+dismiss_resolved_first_run_notices() {
+  command -v omarchy-notification-dismiss >/dev/null 2>&1 || return 0
+  if [ -n "$(cd / && git config user.name 2>/dev/null)" ] && [ -n "$(cd / && git config user.email 2>/dev/null)" ]; then
+    omarchy-notification-dismiss "$(omarchy-i18n firstRun.gitTitle 2>/dev/null || echo 'Setup Git')" >/dev/null 2>&1 || true
+  fi
+  if command -v omarchy-default-agent >/dev/null 2>&1 && [ -n "$(omarchy-default-agent 2>/dev/null)" ]; then
+    omarchy-notification-dismiss "Set your default agent" >/dev/null 2>&1 || true
+  fi
+  return 0
+}

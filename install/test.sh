@@ -771,6 +771,13 @@ else
 fi
 rm -rf "$_dd"
 
+# first-run notices: dismissed only when resolved, wired into the end of tier 2
+if grep -q '^dismiss_resolved_first_run_notices()' "$DOTFILES_ROOT/install/lib.sh" && grep -q '^  dismiss_resolved_first_run_notices' "$DOTFILES_ROOT/install/main.sh"; then
+  ok "first-run notices: helper defined and called from finish_tier2"
+else
+  bad "first-run notices helper missing or not called"
+fi
+
 # --- one-click / backup / VM rig (presence + syntax; behaviour is covered by install/vm) ---
 for _f in bin/.local/bin/secrets-export bin/.local/bin/secrets-import bin/.local/bin/bak bin/.local/bin/boot-publish bin/.local/bin/boot-otp-setup bin/.local/bin/sync-shutdown \
   install/bootstrap.sh install/main.sh install/25-git.sh install/55-workdev.sh install/96-restore.sh install/97-project-deps.sh install/66-jupyter.sh install/ipython-nvim-markdown.py install/68-nvim.sh install/92-repos.sh install/93-backup.sh install/94-virt.sh install/95-boot-agent.sh \
