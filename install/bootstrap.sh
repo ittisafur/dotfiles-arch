@@ -16,6 +16,9 @@
 #   BOOTSTRAP_BUNDLE=FILE                       use a local bundle instead of BOOT_URL
 #   BOOT_OTP=123456                             authenticator code or a backup phrase (else prompted; ~/.tokens/.boot bearer skips it)
 #   BOOT_PASSPHRASE_DEADLINE=60                 seconds allowed for the passphrase after an accepted code (not for the bearer)
+#   BOOT_PASSPHRASE_FILE=FILE                   rig runs only: take the passphrase from FILE (first line) instead of the
+#                                               /dev/tty prompt (age batchpass plugin, else a python3 pty); 3 tries and the
+#                                               60 s deadline logic unchanged. Unset: normal prompt.
 #
 # Manual by nature afterwards: gcloud auth login (x3), bw login / op signin,
 # one re-login for the docker group.
@@ -123,6 +126,57 @@ clock_check() { # $1 headers file
   return 0
 }
 
+# One decrypt attempt: $1/secrets.age -> $1/bundle.tar. age reads the passphrase from /dev/tty, unless
+# BOOT_PASSPHRASE_FILE names a readable file (rig runs only): then age's batchpass plugin reads its
+# first line via fd 3, or, without the plugin, a python3 pty types it for plain `age -d`. The value
+# is never in argv. Unset or unreadable: the normal prompt.
+age_dec() { # $1 dir
+  if [ -n "${BOOT_PASSPHRASE_FILE:-}" ]; then
+    if [ -r "$BOOT_PASSPHRASE_FILE" ]; then
+      if command -v age-plugin-batchpass >/dev/null 2>&1; then
+        AGE_PASSPHRASE_FD=3 age -d -j batchpass -o "$1/bundle.tar" "$1/secrets.age" 3<"$BOOT_PASSPHRASE_FILE"; return
+      elif command -v python3 >/dev/null 2>&1; then
+        python3 -I -c 'import os, pty, select, sys, time
+pw = open(sys.argv[1], "rb").read().split(b"\n")[0].rstrip(b"\r")
+want = int(sys.argv[2]); cmd = sys.argv[3:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(cmd[0], cmd)
+sent = 0; buf = b""
+while True:
+    if not select.select([fd], [], [], 60)[0]:
+        os.kill(pid, 9); break
+    try: d = os.read(fd, 4096)
+    except OSError: break
+    if not d: break
+    buf += d
+    if sent < want and b"assphrase" in buf:
+        time.sleep(0.05); os.write(fd, pw + b"\n"); sent += 1; buf = b""
+st = os.waitpid(pid, 0)[1]
+sys.exit(os.WEXITSTATUS(st) if os.WIFEXITED(st) else 128 + os.WTERMSIG(st))' "$BOOT_PASSPHRASE_FILE" 1 age -d -o "$1/bundle.tar" "$1/secrets.age"; return
+      fi
+      warn "BOOT_PASSPHRASE_FILE: neither age-plugin-batchpass nor python3 found; prompting"
+    else
+      warn "BOOT_PASSPHRASE_FILE is not readable; prompting"
+    fi
+  fi
+  age -d -o "$1/bundle.tar" "$1/secrets.age"
+}
+
+# Allowlist for bundle members (names as listed by tar, trailing / stripped). Same function in
+# install/bootstrap.sh and bin/.local/bin/secrets-import; install/tests/secrets.sh fails if they drift.
+bundle_path_ok() { # $1 member name
+  case "/$1/" in */../*) return 1 ;; esac
+  # In case patterns * also matches '/', so refuse nesting under .ssh/.cloudflared first.
+  case "$1" in .ssh/*/*|.cloudflared/*/*) return 1 ;; esac
+  case "$1" in
+    .tokens|.tokens/*|.env|.pgpass|.my.cnf|.cloudflared|.cloudflared/*) return 0 ;;
+    .ssh|.ssh/config|.ssh/known_hosts|.ssh/authorized_keys|.ssh/google_compute_engine|.ssh/google_compute_engine.pub) return 0 ;;
+    .ssh/id_*|.ssh/*.pem) return 0 ;;
+  esac
+  return 1
+}
+
 # Decrypt with the passphrase deadline: when an authenticator code was accepted (CODE_AT set),
 # the passphrase must be entered within BOOT_PASSPHRASE_DEADLINE (default 60) s of that moment.
 # The bearer/file paths have no deadline. On timeout or failure the bundle copy is deleted.
@@ -131,7 +185,7 @@ decrypt_bundle() { # $1 dir holding secrets.age; up to 3 passphrase tries, all i
   if [ -z "$CODE_AT" ]; then
     while :; do
       _pa=$((_pa + 1))
-      age -d -o "$1/bundle.tar" "$1/secrets.age" && return 0
+      age_dec "$1" && return 0
       [ "$_pa" -lt 3 ] || die "$(nag_pass 3)"
       warn "$(nag_pass "$_pa") ($_pa/3)"
     done
@@ -145,10 +199,10 @@ decrypt_bundle() { # $1 dir holding secrets.age; up to 3 passphrase tries, all i
       die "too slow: start over, a new authenticator code is needed"
     fi
     _pa=$((_pa + 1)); _rc=0
-    if command -v timeout >/dev/null 2>&1; then
+    if [ -z "${BOOT_PASSPHRASE_FILE:-}" ] && command -v timeout >/dev/null 2>&1; then
       timeout --foreground "$_left" age -d -o "$1/bundle.tar" "$1/secrets.age" || _rc=$?
     else
-      age -d -o "$1/bundle.tar" "$1/secrets.age" || _rc=$?
+      age_dec "$1" || _rc=$?
     fi
     [ "$_rc" -ne 0 ] || return 0
     if [ "$_rc" -eq 124 ]; then
@@ -231,16 +285,26 @@ import_secrets() {
   tar -tvf "$TMPD/bundle.tar" | cut -c1 | grep -qE '[lh]' && die "refusing bundle with links"
   while IFS= read -r _n; do
     _n=${_n%/}
-    case "$_n" in
-      .tokens|.tokens/*|.env|.pgpass|.my.cnf|.ssh|.ssh/id_ed25519|.ssh/id_ed25519.pub|.ssh/config) ;;
-      *) die "refusing unexpected path in bundle: $_n" ;;
-    esac
-    case "/$_n/" in */../*) die "refusing path traversal: $_n" ;; esac
+    bundle_path_ok "$_n" || die "refusing unexpected path in bundle: $_n"
   done <"$TMPD/names"
+  # Never extract through a symlink: a pre-existing ~/.tokens, ~/.ssh or ~/.cloudflared link (or a link at
+  # a member's own path) would redirect the writes, and the chmods below, to wherever it points.
+  for _d in .tokens .ssh .cloudflared; do
+    [ ! -L "$HOME/$_d" ] || die "refusing to restore: ~/$_d is a symlink (nothing was extracted)"
+  done
+  while IFS= read -r _m; do
+    _m=${_m%/}
+    [ ! -L "$HOME/$_m" ] || die "refusing to restore: ~/$_m is a symlink (nothing was extracted)"
+  done <"$TMPD/names"
+
   tar -C "$HOME" -xf "$TMPD/bundle.tar" --no-same-owner --skip-old-files
-  [ -d "$HOME/.tokens" ] && { chmod 700 "$HOME/.tokens"; find "$HOME/.tokens" -type f -exec chmod 600 {} +; }
-  [ -d "$HOME/.ssh" ] && { chmod 700 "$HOME/.ssh"; find "$HOME/.ssh" -type f -exec chmod 600 {} +; chmod 644 "$HOME/.ssh/id_ed25519.pub" 2>/dev/null || true; }
-  for _f in .env .pgpass .my.cnf; do [ -f "$HOME/$_f" ] && chmod 600 "$HOME/$_f"; done
+  for _d in .tokens .ssh .cloudflared; do
+    if [ -d "$HOME/$_d" ] && [ ! -L "$HOME/$_d" ]; then chmod 700 "$HOME/$_d"; find -P "$HOME/$_d" -type f -exec chmod 600 {} +; fi
+  done
+  if [ -d "$HOME/.ssh" ] && [ ! -L "$HOME/.ssh" ]; then find -P "$HOME/.ssh" -maxdepth 1 -type f -name '*.pub' -exec chmod 644 {} +; fi
+  for _d in .env .pgpass .my.cnf; do
+    if [ -f "$HOME/$_d" ] && [ ! -L "$HOME/$_d" ]; then chmod 600 "$HOME/$_d"; fi
+  done
   log "restored $(grep -vc '/$' "$TMPD/names") files (names not shown; values never printed)"
 }
 
