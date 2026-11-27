@@ -1027,8 +1027,41 @@ init_remote() { # remote reachable assumed; creates it (copying chunker params) 
   return 1
 }
 
+init_local_aligned() { # new local repo while the remote already exists: copy its chunker polynomial so `restic copy` dedups
+  # Called only from cmd_init (the one place that may use the network). Returns 0 when the local repo was created aligned.
+  local out
+  remote_cfg && remote_online || return 1
+  out=$(RESTIC_REPOSITORY=$REMOTE_REPO restic cat config 2>&1 >/dev/null) || return 1   # remote missing/unreadable: plain init
+  mkdir -p "$LOCAL_REPO"
+  RESTIC_REPOSITORY=$LOCAL_REPO RESTIC_FROM_REPOSITORY=$REMOTE_REPO restic init --copy-chunker-params >/dev/null 2>&1 || return 1
+  say "created local repository $LOCAL_REPO (chunker params copied from the remote)"
+}
+
+repo_polynomial() { # repo -> chunker_polynomial (empty on failure)
+  RESTIC_REPOSITORY=$1 restic cat config 2>/dev/null | sed -n 's/.*"chunker_polynomial": *"\([^"]*\)".*/\1/p' | head -n1
+}
+
+chunker_guard() { # 0 = ok to copy; 1 = local/remote polynomials differ (a copy would re-upload everything)
+  local l r
+  l=$(repo_polynomial "$LOCAL_REPO"); r=$(repo_polynomial "$REMOTE_REPO")
+  [ -n "$l" ] && [ -n "$r" ] && [ "$l" != "$r" ] || return 0   # unreadable here is handled by the copy itself
+  if [ "${BAK_PUSH_ALLOW_REUPLOAD:-0}" = 1 ]; then
+    warn "push: chunker polynomials differ (local $l, remote $r); BAK_PUSH_ALLOW_REUPLOAD=1 set, continuing (full re-upload)"
+    return 0
+  fi
+  warn "push REFUSED: the local and remote repositories use different chunker polynomials (local $l, remote $r)."
+  warn "restic cannot deduplicate across them, so this push would re-upload every tag's latest snapshot in full and could blow the R2 budget."
+  warn "fix: recreate the local repo from the remote's params (move $LOCAL_REPO aside, run: bak init, then restore/re-run backups),"
+  warn "or knowingly accept the cost with: BAK_PUSH_ALLOW_REUPLOAD=1 bak push"
+  return 1
+}
+
 cmd_init() {
-  setup_password; ensure_local
+  setup_password
+  if [ ! -e "$LOCAL_REPO/config" ]; then   # brand-new local repo: align with an existing remote when reachable
+    init_local_aligned || { remote_cfg && warn "remote not reachable or not initialised: creating the local repo with a random chunker polynomial; the first push will init the remote from it (if the remote already holds data, re-create the local repo online instead)"; }
+  fi
+  ensure_local
   say "local repository: $LOCAL_REPO"
   if remote_cfg; then
     if remote_online; then init_remote && say "remote repository ready" || warn "remote not ready (check credentials)"
@@ -1119,6 +1152,7 @@ cmd_push() {
   if ! init_remote; then push_alert_check; warn "push: remote repository not usable"; return 1; fi
   RESTIC_REPOSITORY=$REMOTE_REPO restic unlock >/dev/null 2>&1 || true   # drops only stale locks (e.g. after kill -9)
   RESTIC_REPOSITORY=$LOCAL_REPO restic unlock >/dev/null 2>&1 || true
+  chunker_guard || return 1
   local t rc=0 r
   for t in $ALL_TAGS; do   # small and precious first, bulky and secondary last
     local_forget_tag "$t"   # push only what retention keeps
