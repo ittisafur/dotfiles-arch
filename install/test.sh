@@ -395,6 +395,10 @@ if command -v hyprctl >/dev/null 2>&1; then
   fi
 fi
 
+# Claude plugins/skill packs need `claude` to be logged in (done by hand after install, like the other cloud logins):
+# when it is not, the two checks below warn instead of failing.
+_claude_logged_in() { command -v claude >/dev/null 2>&1 && claude auth status 2>/dev/null | grep -q '"loggedIn": true'; }
+
 # Claude plugins (at least a couple from the official set)
 _plugin_count=0
 if command -v claude >/dev/null 2>&1; then
@@ -402,6 +406,8 @@ if command -v claude >/dev/null 2>&1; then
 fi
 if [ "${_plugin_count:-0}" -ge 1 ]; then
   ok "claude plugins installed ($_plugin_count matched)"
+elif ! _claude_logged_in; then
+  printf 'warn- claude plugins not installed: claude is not logged in (log in, then re-run install/88-claude-skills.sh / 87-claude-plugins.sh)\n'
 else
   bad "expected Claude plugins (commit-commands/feature-dev/…)"
 fi
@@ -413,6 +419,8 @@ if command -v claude >/dev/null 2>&1; then
 fi
 if [ "${_skill_count:-0}" -ge 1 ]; then
   ok "claude skill packs installed ($_skill_count matched)"
+elif ! _claude_logged_in; then
+  printf 'warn- claude skill packs not installed: claude is not logged in (log in, then re-run install/88-claude-skills.sh)\n'
 else
   bad "expected Anthropic skill packs (document-skills/example-skills/…)"
 fi
