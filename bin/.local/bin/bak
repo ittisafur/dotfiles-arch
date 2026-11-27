@@ -631,8 +631,21 @@ stage_claude_mem() {
 HS_KEY_TABLES="memory_units documents chunks entities memory_links banks"
 HS_STATUS=skipped
 
-hs_up() { command -v docker >/dev/null 2>&1 && [ "$(docker inspect -f '{{.State.Running}}' "$HS_CONTAINER" 2>/dev/null)" = true ]; }
-hs_sh() { local s=$1; shift; docker exec "$HS_CONTAINER" sh -c "$s" sh "$@"; }   # $1.. inside; $POSTGRES_USER from the container
+# docker access: tier 2 of a fresh install runs before the new `docker` group membership is active (needs a re-login), so a plain
+# `docker` is refused there. dk uses plain docker when `docker info` works, else `sudo -n docker` when that works, else plain docker
+# (the caller's own "not reachable" handling then applies). dk_resolve fixes the choice once in the main shell; $(dk ...) subshells
+# would otherwise re-probe on every call.
+DK_MODE=
+dk_resolve() {
+  [ -z "$DK_MODE" ] || return 0
+  if docker info >/dev/null 2>&1; then DK_MODE=plain
+  elif command -v sudo >/dev/null 2>&1 && sudo -n docker info >/dev/null 2>&1; then DK_MODE=sudo
+  else DK_MODE=plain; fi
+}
+dk() { dk_resolve; if [ "$DK_MODE" = sudo ]; then sudo -n docker "$@"; else docker "$@"; fi; }
+
+hs_up() { command -v docker >/dev/null 2>&1 && [ "$(dk inspect -f '{{.State.Running}}' "$HS_CONTAINER" 2>/dev/null)" = true ]; }
+hs_sh() { local s=$1; shift; dk exec "$HS_CONTAINER" sh -c "$s" sh "$@"; }   # $1.. inside; $POSTGRES_USER from the container
 hs_sql() { hs_sh 'psql -U "$POSTGRES_USER" -d "$1" -Atc "$2"' "$1" "$2"; }       # db sql -> tuples only
 
 hindsight_sig() { # cheap change signature: facts + newest update + documents; empty when unavailable
@@ -665,7 +678,7 @@ hs_scratch_restore() { # dumpfile scratch_db
   # pg_restore exits 1 on the one expected error (role hindsight may not COMMENT on the superuser-owned vector
   # extension), so judge its stderr: no error other than that one, and every key table readable afterwards.
   local err cnt
-  err=$(docker exec -i "$HS_CONTAINER" sh -c 'PGOPTIONS="-c max_parallel_maintenance_workers=0" pg_restore -U "$POSTGRES_USER" --no-owner --role=hindsight -d "$1"' sh "$db" <"$dump" 2>&1 >/dev/null || true)
+  err=$(dk exec -i "$HS_CONTAINER" sh -c 'PGOPTIONS="-c max_parallel_maintenance_workers=0" pg_restore -U "$POSTGRES_USER" --no-owner --role=hindsight -d "$1"' sh "$db" <"$dump" 2>&1 >/dev/null || true)
   if [ "$(printf '%s\n' "$err" | grep -c '^pg_restore: error:')" -le "$(printf '%s\n' "$err" | grep -c 'must be owner of extension')" ]; then
     cnt=$(hs_counts "$db")
     case $cnt in *$'\t?'*) rc=1 ;; *) printf '%s\n' "$cnt" ;; esac
@@ -705,10 +718,10 @@ hs_stage_db() {
     fi
   fi
   tmp=$(mktemp -d "$HS_STATE/dump.XXXXXX"); TMPDIRS+=("$tmp")
-  if ! docker exec "$HS_CONTAINER" sh -c 'pg_dump -U "$POSTGRES_USER" -Fc -Z0 --no-owner --no-privileges "$1"' sh "$HS_DB" >"$tmp/hindsight.dump" 2>"$tmp/dump.err"; then
+  if ! dk exec "$HS_CONTAINER" sh -c 'pg_dump -U "$POSTGRES_USER" -Fc -Z0 --no-owner --no-privileges "$1"' sh "$HS_DB" >"$tmp/hindsight.dump" 2>"$tmp/dump.err"; then
     warn "hindsight: pg_dump failed ($(tail -n1 "$tmp/dump.err" | cut -c1-120)); keeping the previous dump"; HS_STATUS=stale; return 0
   fi
-  toc=$(docker exec -i "$HS_CONTAINER" pg_restore -l <"$tmp/hindsight.dump" 2>/dev/null || true)
+  toc=$(dk exec -i "$HS_CONTAINER" pg_restore -l <"$tmp/hindsight.dump" 2>/dev/null || true)
   if [ "$(printf '%s\n' "$toc" | wc -l)" -lt 20 ] || ! printf '%s\n' "$toc" | grep -q 'TABLE DATA public memory_units'; then
     warn "hindsight: the new dump has no usable table of contents; keeping the previous dump"; HS_STATUS=stale; return 0
   fi
@@ -736,7 +749,7 @@ hs_stage_db() {
   [ ! -f "$tmp/hindsight-memories.jsonl" ] || mv -f "$tmp/hindsight-memories.jsonl" "$out/hindsight-memories.jsonl"
   mv -f "$tmp/hindsight.rowcounts.tsv" "$out/meta/hindsight.rowcounts.tsv"
   ex_lines=$( [ -f "$out/hindsight-memories.jsonl" ] && wc -l <"$out/hindsight-memories.jsonl" || echo 0 )
-  img=$(docker inspect -f '{{.Config.Image}}' "$HS_APP_CONTAINER" 2>/dev/null || echo unknown)
+  img=$(dk inspect -f '{{.Config.Image}}' "$HS_APP_CONTAINER" 2>/dev/null || echo unknown)
   vec=$(hs_sql "$HS_DB" "select extversion from pg_extension where extname='vector'" 2>/dev/null | head -n1)
   rev=$(hs_sql "$HS_DB" "select version_num from alembic_version" 2>/dev/null | head -n1)
   {
@@ -833,6 +846,7 @@ EOF
 
 stage_hindsight() { # never fails; leaves $HS_STATE/out ready for stage_claude_mem to link in
   HS_STATUS=skipped
+  command -v docker >/dev/null 2>&1 && dk_resolve
   if ! { mkdir -p "$HS_STATE/out/meta" && chmod 700 "$HS_STATE" "$HS_STATE/out" "$HS_STATE/out/meta"; } 2>/dev/null; then
     warn "hindsight: cannot create $HS_STATE (skipped)"; return 0
   fi
@@ -968,8 +982,8 @@ DB_PG_USER='"${POSTGRES_USER:-postgres}"'
 DB_MY_ENV='MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}"; export MYSQL_PWD'
 DB_MY_CLI='M=mysql; command -v mysql >/dev/null 2>&1 || M=mariadb'
 
-dexec()   { local c=$1 s=$2; shift 2; docker exec "$c" sh -c "$s" sh "$@" </dev/null; }   # container script [args]: no stdin
-dexec_i() { local c=$1 s=$2; shift 2; docker exec -i "$c" sh -c "$s" sh "$@"; }           # same, stdin is passed through (loads)
+dexec()   { local c=$1 s=$2; shift 2; dk exec "$c" sh -c "$s" sh "$@" </dev/null; }   # container script [args]: no stdin
+dexec_i() { local c=$1 s=$2; shift 2; dk exec -i "$c" sh -c "$s" sh "$@"; }           # same, stdin is passed through (loads)
 
 db_kind() { # image -> pg | my | "" (not a supported database image)
   local i; i=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
@@ -988,8 +1002,8 @@ my_dbs() { my_q "$1" "SHOW DATABASES"; }
 
 stage_databases() { # staging-dir; sets DB_FOUND / DB_FAILED (globals); returns 10 when there is nothing to do
   local ds=$1 ps c img kind db dbs f p
-  DB_FOUND=0; DB_FAILED=0
-  ps=$(docker ps --format '{{.Names}}|{{.Image}}' </dev/null 2>/dev/null) || { say "databases: docker is not reachable; skipped"; return 10; }
+  DB_FOUND=0; DB_FAILED=0; dk_resolve
+  ps=$(dk ps --format '{{.Names}}|{{.Image}}' </dev/null 2>/dev/null) || { say "databases: docker is not reachable; skipped"; return 10; }
   while IFS='|' read -r c img; do
     [ -n "$c" ] || continue
     kind=$(db_kind "$img"); [ -n "$kind" ] || continue
@@ -1058,7 +1072,8 @@ cmd_db_load() { # [--dry-run]: restored dumps -> RUNNING containers. Only into a
   [ "${1:-}" != --dry-run ] || dry=1
   [ -d "$root" ] || { say "db-load: no restored dumps in $root (run: bak adopt databases)"; return 0; }
   command -v docker >/dev/null 2>&1 || { say "db-load: docker is not installed; the dumps stay in $root"; return 0; }
-  running=$(docker ps --format '{{.Names}}' </dev/null 2>/dev/null) || { say "db-load: docker is not reachable; the dumps stay in $root"; return 0; }
+  dk_resolve
+  running=$(dk ps --format '{{.Names}}' </dev/null 2>/dev/null) || { say "db-load: docker is not reachable; the dumps stay in $root"; return 0; }
   for cdir in "$root"/*/; do
     [ -d "$cdir" ] || continue
     c=$(basename "$cdir")

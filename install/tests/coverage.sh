@@ -15,7 +15,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/bak-coverage.XXXXXX"); trap 'rm -rf "$T"' EXIT IN
 FARM=$T/farm; STUB=$T/stub; FX=$T/fx; mkdir -p "$FARM" "$STUB" "$FX/bin" "$FX/c"
 for d in /usr/bin /bin; do
   for f in "$d"/*; do
-    n=${f##*/}; case $n in docker|systemd-detect-virt|notify-send|npx) continue ;; esac
+    n=${f##*/}; case $n in docker|sudo|systemd-detect-virt|notify-send|npx) continue ;; esac
     [ -e "$FARM/$n" ] || ln -s "$f" "$FARM/$n" 2>/dev/null || true
   done
 done
@@ -34,12 +34,25 @@ case "\${1:-}" in forget) echo "\$*" >>"\$FX/forget.log" ;; esac
 exec $REAL_RESTIC "\$@"
 EOF
 # stub docker: ps / inspect / exec [-i] CONTAINER CMD... ; the command runs with the container's env file and fake DB clients
+cat >"$STUB/sudo" <<'EOF'
+#!/bin/sh
+# stub sudo: only `sudo -n docker ...`; $FX/nosudo makes it refuse (password needed). Runs the stub docker as "root".
+[ "${1:-}" = -n ] && shift
+echo "sudo $*" >>"$FX/sudo.log"
+[ ! -f "$FX/nosudo" ] || { echo 'sudo: a password is required' >&2; exit 1; }
+[ "${1:-}" = docker ] || exit 1
+SUDO_STUB=1 exec "$@"
+EOF
 cat >"$STUB/docker" <<'EOF'
 #!/bin/sh
 echo "docker $*" >>"$FX/docker.log"
 case ${1:-} in
+  info) [ ! -f "$FX/docker-down" ] || exit 1
+        [ ! -f "$FX/nogroup" ] || [ -n "${SUDO_STUB:-}" ] || { echo "plain $*" >>"$FX/denied.log"; echo 'permission denied (not in the docker group)' >&2; exit 1; }
+        exit 0 ;;
   ps)
     [ ! -f "$FX/docker-down" ] || exit 1
+    [ ! -f "$FX/nogroup" ] || [ -n "${SUDO_STUB:-}" ] || { echo "plain $*" >>"$FX/denied.log"; exit 1; }
     while IFS='|' read -r name image state; do
       [ "$state" = running ] || continue
       case "$*" in *Image*) printf '%s|%s\n' "$name" "$image" ;; *) printf '%s\n' "$name" ;; esac
@@ -47,6 +60,7 @@ case ${1:-} in
   inspect) exit 1 ;;
   exec)
     shift; [ "${1:-}" != -i ] || shift
+    [ ! -f "$FX/nogroup" ] || [ -n "${SUDO_STUB:-}" ] || { echo "plain exec" >>"$FX/denied.log"; exit 1; }
     c=$1; shift
     grep -q "^$c|.*|running\$" "$FX/containers" || { echo "Error: container $c is not running" >&2; exit 1; }
     set -a; . "$FX/c/$c/env"; set +a
@@ -123,7 +137,7 @@ EOF
 chmod +x "$STUB"/* "$FX/bin"/*
 PATH_STUB=$STUB:$FARM          # docker + stubs
 PATH_NODOCKER=$FARM            # no docker at all
-: >"$FX/containers"; : >"$FX/docker.log"; : >"$FX/loads.log"; : >"$FX/notify.log"; : >"$FX/forget.log"
+: >"$FX/containers"; : >"$FX/sudo.log"; : >"$FX/denied.log"; : >"$FX/docker.log"; : >"$FX/loads.log"; : >"$FX/notify.log"; : >"$FX/forget.log"
 export FX
 
 fx_reset() { rm -rf "$FX/c"; mkdir -p "$FX/c"; : >"$FX/containers"; : >"$FX/loads.log"; }
@@ -350,6 +364,7 @@ for f in pg1/app.dump pg1/shop.dump; do has "/databases-stage/$f\$" "$T/db1.ls" 
 grep -Eq '/databases-stage/my1/blog\.sql\.(zst|gz)$' "$T/db1.ls" || bad 'mysql dump staged and in the snapshot'
 grep -Eq '/(web|oldpg)/|\.partial' "$T/db1.ls" && bad 'a non-db container, a stopped container or a .partial file leaked into the snapshot'
 grep -q 'staged 3 dump' "$T/db1.out" || bad 'staging summary line'
+[ ! -s "$FX/sudo.log" ] || bad 'plain docker works: sudo must not be used'
 ok 'databases: running postgres+mysql containers dumped per database; non-db and stopped containers ignored'
 grep -q 'exec web\|exec oldpg' "$FX/docker.log" && bad 'docker exec was sent to a container that is not a database'
 if grep -q "$PGPW\|$MYPW" "$FX/docker.log" "$T/db1.out"; then bad 'a database password appears in docker argv or the log'; fi
@@ -385,6 +400,21 @@ has '/pg1/app.dump$' "$T/dbh1.ls" && ! has '/pg1/hindsight.dump$' "$T/dbh1.ls" &
 BAK_DB_INCLUDE_HINDSIGHT=1 "$BAK" run databases >"$T/dbh2.out" 2>&1 || bad 'databases run with BAK_DB_INCLUDE_HINDSIGHT=1'
 snap_ls databases | grep -q '/pg1/hindsight.dump$' || bad 'BAK_DB_INCLUDE_HINDSIGHT=1 includes the hindsight database'
 ok 'databases: the Hindsight database is skipped (learnings covers it); BAK_DB_INCLUDE_HINDSIGHT=1 includes it'
+# docker group not active yet (fresh install, tier 2): plain docker is refused, `sudo -n docker` works -> dumps and db-load go through sudo
+fx_reset; fx_ct pg1 postgres:16 running POSTGRES_USER=appuser; fx_pg pg1 app 3; fx_pg pg1 shop 2
+fx_ct my1 mariadb:11 running MYSQL_ROOT_PASSWORD=$MYPW; fx_my my1 blog 3
+: >"$FX/sudo.log"; : >"$FX/denied.log"; touch "$FX/nogroup"
+"$BAK" run databases >"$T/dks1.out" 2>&1 || { cat "$T/dks1.out" >&2; bad 'databases through sudo'; }
+snap_ls databases >"$T/dks1.ls"; has '/pg1/app.dump$' "$T/dks1.ls" && has '/pg1/shop.dump$' "$T/dks1.ls" && grep -Eq '/my1/blog\.sql\.(zst|gz)$' "$T/dks1.ls" || bad 'dumps made through sudo are in the snapshot'
+grep -q '^sudo docker exec' "$FX/sudo.log" || bad 'the dumps went through sudo -n docker'
+grep -q 'plain exec' "$FX/denied.log" && bad 'a plain docker exec was attempted although the group is not active'
+ok 'databases: docker refused for the user but sudo -n works -> backed up through sudo'
+rm -f "$FX/nogroup"
+# both fail: the old clean skip, rc unchanged
+touch "$FX/nogroup" "$FX/nosudo"
+"$BAK" run databases >"$T/dks2.out" 2>&1 && grep -q 'docker is not reachable; skipped' "$T/dks2.out" || bad 'neither docker nor sudo docker works: clean skip, rc 0'
+rm -f "$FX/nogroup" "$FX/nosudo"
+ok 'databases: docker and sudo docker both unusable -> the old skip message, rc unchanged'
 # nothing to dump
 fx_reset; fx_ct web nginx:1 running
 "$BAK" run databases >"$T/db5.out" 2>&1 && grep -q 'no running supported' "$T/db5.out" || bad 'no db containers: clean skip'
@@ -423,6 +453,7 @@ fx_ct gone postgres:16 running POSTGRES_USER=postgres; fx_pg gone g1 1
 : >"$FX/docker.log"
 "$BAK" run databases >/dev/null 2>&1 || bad 'databases run for the restore test'   # latest non-vm snapshot with all of these
 RS=$T/rstate
+dbload() { ( BAK_STATE_DIR=$RS/bak XDG_STATE_HOME=$RS HOME=$T/rhome "$@" ); }
 adopt_db() { ( BAK_STATE_DIR=$RS/bak XDG_STATE_HOME=$RS HOME=$T/rhome "$BAK" adopt databases >"$T/adb.out" 2>&1 ); }
 mkdir -p "$T/rhome"; adopt_db || { cat "$T/adb.out" >&2; bad 'adopt databases'; }
 for f in pg1/app.dump pg1/shop.dump pg1/newdb.dump pg1/flaky.dump gone/g1.dump; do [ -f "$RS/bak/restored/databases/$f" ] || bad "adopt databases stages $f"; done
@@ -430,6 +461,15 @@ ls "$RS/bak/restored/databases/my1" | grep -q '^blog\.sql\.' || bad 'adopt datab
 grep -q 'NOT loaded' "$T/adb.out" || bad 'adopt databases says it did not load anything'
 [ ! -s "$FX/loads.log" ] || bad 'adopt databases must not touch a database'
 ok 'adopt databases: dumps staged under <state>/restored/databases, nothing loaded'
+# db-load through sudo (group not active) and with everything unusable
+fx_reset; fx_ct pg1 postgres:16 running POSTGRES_USER=appuser; fx_pg pg1 shop 0
+: >"$FX/sudo.log"; touch "$FX/nogroup"
+dbload "$BAK" db-load >"$T/dls1.out" 2>&1 || { cat "$T/dls1.out" >&2; bad 'db-load through sudo'; }
+grep -q 'pg_restore shop' "$FX/loads.log" && grep -q '^sudo docker exec' "$FX/sudo.log" || bad 'db-load loaded through sudo -n docker'
+fx_reset; fx_ct pg1 postgres:16 running POSTGRES_USER=appuser; fx_pg pg1 shop 0; touch "$FX/nosudo"
+dbload "$BAK" db-load >"$T/dls2.out" 2>&1 && grep -q 'docker is not reachable' "$T/dls2.out" && [ ! -s "$FX/loads.log" ] || bad 'db-load with docker and sudo unusable: not reachable message, rc 0, nothing loaded'
+rm -f "$FX/nogroup" "$FX/nosudo"
+ok 'db-load: works through sudo when the docker group is not active; both unusable keeps the old message'
 # the new machine: app has data, shop exists but is empty, newdb missing, flaky: the emptiness check fails, crm has data, blog missing, container "gone" is down
 fx_reset
 fx_ct pg1 postgres:16 running POSTGRES_USER=appuser POSTGRES_PASSWORD=$PGPW
@@ -438,7 +478,6 @@ fx_ct my1 mariadb:11 running MYSQL_ROOT_PASSWORD=$MYPW
 fx_my my1 crm 4
 fx_ct gone postgres:16 exited POSTGRES_USER=postgres
 : >"$FX/docker.log"
-dbload() { ( BAK_STATE_DIR=$RS/bak XDG_STATE_HOME=$RS HOME=$T/rhome "$@" ); }
 dbload "$BAK" db-load --dry-run >"$T/dl0.out" 2>&1 || bad 'db-load --dry-run'
 [ ! -s "$FX/loads.log" ] && grep -q 'would load pg1/shop (empty)' "$T/dl0.out" || bad 'db-load --dry-run only reports'
 dbload "$BAK" db-load >"$T/dl1.out" 2>&1 || { cat "$T/dl1.out" >&2; bad 'db-load'; }
