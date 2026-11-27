@@ -22,9 +22,15 @@ _devtools_pkgs() {
   for _dp in $DEVTOOLS_EXTRA_PKGS; do
     _repo_add "$_dp"
   done
-  for _dp in $DEVTOOLS_AUR_PKGS; do
-    _aur_add "$_dp"
-  done
+  # The plugin depends on the full google-cloud-cli (apps module normally did this already; idempotent).
+  _gcloud_full_cli
+  if _pkg_present google-cloud-cli; then
+    for _dp in $DEVTOOLS_AUR_PKGS; do
+      _aur_add "$_dp"
+    done
+  else
+    warn "google-cloud-cli missing: skipping $DEVTOOLS_AUR_PKGS"
+  fi
 }
 
 # git-lfs: the package plus the user filters. The real work is git_lfs_setup (install/25-git.sh, tier 1, because the

@@ -21,7 +21,12 @@ export STUB_STATE=$S
 # --- stubs -------------------------------------------------------------------------------------------------
 cat >"$BIN/pacman" <<'EOF'
 #!/bin/sh
-[ "$1" = -Q ] && grep -qx "$2" "$STUB_STATE/installed" 2>/dev/null
+case "$1" in
+  -Q) grep -qx "$2" "$STUB_STATE/installed" 2>/dev/null ;;
+  -Rdd) # pacman -Rdd --noconfirm PKG ; STUB_NO_RM=1 makes removal fail
+    [ -n "${STUB_NO_RM:-}" ] && exit 1
+    echo "pacman -Rdd $3" >>"$STUB_STATE/calls"; grep -vx "$3" "$STUB_STATE/installed" >"$STUB_STATE/installed.new"; mv "$STUB_STATE/installed.new" "$STUB_STATE/installed" ;;
+esac
 EOF
 cat >"$BIN/omarchy" <<'EOF'
 #!/bin/sh
@@ -96,16 +101,23 @@ while [ $# -gt 0 ]; do [ "$1" = --model ] && m=$2; shift; done
 d="${XDG_DATA_HOME:-$HOME/.local/share}/voxtype/models"; mkdir -p "$d"; echo model >"$d/ggml-$m.bin"
 EOF
 printf '#!/bin/sh\nexit 0\n' >"$BIN/sleep"
-printf '#!/bin/sh\nexit 0\n' >"$BIN/pkexec"
+printf '#!/bin/sh\nexec "$@"\n' >"$BIN/pkexec"
 chmod +x "$BIN"/*
 REAL_PATH=$PATH
 PATH=$BIN:$REAL_PATH; export PATH
 # voxtype stub only exists once the "package" is installed; pacman -Q state decides, command -v needs the file: keep it.
 
+# Restricted PATH for the whole run: stubs + the few real tools the modules use, so a real gcloud/mise/warp-cli/docker is never reached.
+SYS=$T/sys; mkdir -p "$SYS"
+for c in sh cat grep sed head tail cmp rm mkdir mv cp date wc tr cut ls id mktemp dirname basename uname stow git getent tee sort find chmod ln readlink env awk; do
+  p=$(PATH=$REAL_PATH command -v "$c" 2>/dev/null) && [ -x "$p" ] && ln -sf "$p" "$SYS/$c"
+done
+PATH=$BIN:$SYS; export PATH
+
 reset() {
   rm -rf "$S"; mkdir -p "$S"; : >"$S/calls"; : >"$S/installed"; : >"$S/units"; : >"$S/uvtools"
   rm -rf "$HOME/.config" "$HOME/.local" "$HOME/.gitconfig" "$HOME/.cache"
-  unset STUB_FAIL STUB_FAIL_UV VOXTYPE_MODEL STUB_NO_USERMGR STUB_NO_START DEVTOOLS_SSHD STUB_SSHD_BADCONF STUB_SSHD_PW
+  unset STUB_FAIL STUB_FAIL_UV VOXTYPE_MODEL STUB_NO_USERMGR STUB_NO_START STUB_NO_RM DEVTOOLS_SSHD STUB_SSHD_BADCONF STUB_SSHD_PW
   SSHD_DROPIN_DIR="$S/sshd_config.d"; export SSHD_DROPIN_DIR
 }
 calls() { cat "$S/calls"; }
@@ -175,6 +187,7 @@ repo clang
 repo llvm
 repo just
 repo speedtest-cli
+aur google-cloud-cli
 aur google-cloud-cli-gke-gcloud-auth-plugin"
 n=$(ncalls); _devtools_pkgs >/dev/null 2>&1
 [ "$(ncalls)" = "$n" ] && ok "devtools: second call installs nothing" || bad "devtools: second call installed again"
@@ -182,6 +195,36 @@ reset; STUB_FAIL="clang google-cloud-cli-gke-gcloud-auth-plugin"; export STUB_FA
 _devtools_pkgs >/dev/null 2>&1; rc=$?
 { [ "$rc" = 0 ] && grep -qx just "$S/installed" && grep -qx speedtest-cli "$S/installed" && grep -qx llvm "$S/installed"; } \
   && ok "devtools: failing clang / AUR plugin do not stop the rest" || bad "devtools: failure stopped the others ($rc)"
+
+# 5b. full google-cloud-cli (host parity), migration from -lite ---------------------------------------------------
+reset
+_gcloud_full_cli >/dev/null 2>&1
+want "gcloud: fresh machine installs the full google-cloud-cli (AUR)" "aur google-cloud-cli"
+n=$(ncalls); _gcloud_full_cli >/dev/null 2>&1
+[ "$(ncalls)" = "$n" ] && ok "gcloud: second call installs nothing" || bad "gcloud: second call acted again"
+reset; echo google-cloud-cli-lite >"$S/installed"
+_gcloud_full_cli >/dev/null 2>&1
+want "gcloud: -lite is removed (sudo pacman -Rdd) before the full package is installed" "sudo pacman -Rdd --noconfirm google-cloud-cli-lite
+pacman -Rdd google-cloud-cli-lite
+aur google-cloud-cli"
+{ grep -qx google-cloud-cli "$S/installed" && ! grep -qx google-cloud-cli-lite "$S/installed"; } \
+  && ok "gcloud: after migration only the full package is installed" || bad "gcloud: migration end state wrong"
+reset; echo google-cloud-cli-lite >"$S/installed"; STUB_FAIL="google-cloud-cli"; export STUB_FAIL
+out=$(_gcloud_full_cli 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qx google-cloud-cli-lite "$S/installed" && printf '%s' "$out" | grep -q 'restoring google-cloud-cli-lite'; } \
+  && ok "gcloud: failed full install restores -lite (rc 0, warned)" || bad "gcloud: -lite not restored ($rc)"
+reset; echo google-cloud-cli-lite >"$S/installed"; STUB_NO_RM=1; export STUB_NO_RM
+out=$(_gcloud_full_cli 2>&1); rc=$?
+{ [ "$rc" = 0 ] && grep -qx google-cloud-cli-lite "$S/installed" && ! grep -q "^aur" "$S/calls" && printf '%s' "$out" | grep -q 'could not remove'; } \
+  && ok "gcloud: failed -lite removal leaves the install alone (warn, rc 0)" || bad "gcloud: removal failure handling ($rc)"
+reset; echo google-cloud-cli-lite >"$S/installed"
+_devtools_pkgs >/dev/null 2>&1
+{ grep -qx google-cloud-cli "$S/installed" && grep -qx google-cloud-cli-gke-gcloud-auth-plugin "$S/installed"; } \
+  && ok "devtools: migrates -lite then installs the GKE plugin on top of the full cli" || bad "devtools: lite -> full -> plugin chain broken"
+reset; STUB_FAIL="google-cloud-cli"; export STUB_FAIL
+out=$(_devtools_pkgs 2>&1)
+! grep -q gke-gcloud "$S/calls" && printf '%s' "$out" | grep -q 'google-cloud-cli missing' \
+  && ok "devtools: no full cli -> GKE plugin skipped with a warning" || bad "devtools: plugin attempted without google-cloud-cli"
 
 # 6. git lfs install ----------------------------------------------------------------------------------------
 reset
@@ -304,11 +347,6 @@ out=$(_user_unit_enable voxtype.service 2>&1); rc=$?
   && ok "user unit: enable without a session still wires the unit" || bad "user unit: enable fallback ($rc)"
 
 # 11c. install_apps / install_devtools end to end (stubs only) ---------------------------------------------------
-# Restricted PATH: stubs + the few real tools the modules use, so a real mise/warp-cli/docker is never reached.
-SYS=$T/sys; mkdir -p "$SYS"
-for c in sh cat grep sed head tail cmp rm mkdir mv cp date wc tr cut ls id mktemp dirname basename uname stow git getent tee sort find chmod ln readlink env awk; do
-  p=$(PATH=$REAL_PATH command -v "$c" 2>/dev/null) && [ -x "$p" ] && ln -sf "$p" "$SYS/$c"
-done
 e2e() { # e2e <function>: run it like main.sh does (own subshell, set -e), stub PATH only
   ( PATH=$BIN:$SYS; MPV_CONF_DIR=$T/mpvconf; DOTFILES_ROOT=$T/dotfiles; export PATH MPV_CONF_DIR DOTFILES_ROOT; set -e; "$1" ) >"$T/e2e.out" 2>&1
 }
@@ -335,7 +373,7 @@ for p in $APPS_BROWSER_PKGS $APPS_DESKTOP_PKGS $APPS_VOXTYPE_PKGS $APPS_HOST_PKG
 reset
 e2e install_devtools; rc=$?
 [ "$rc" = 0 ] && ok "install_devtools end to end: rc 0" || bad "install_devtools end to end: rc $rc ($(tail -n 3 "$T/e2e.out" | tr '\n' '|'))"
-before 'repo foot' 'repo docker' 'repo git-lfs' 'repo just' 'aur google-cloud-cli-gke-gcloud-auth-plugin' 'git-lfs install --skip-repo' 'uv browser-use' 'uv git-filter-repo' 'repo openssh' 'systemctl sys enable --now sshd.service' \
+before 'repo foot' 'repo docker' 'repo git-lfs' 'repo just' 'aur google-cloud-cli' 'aur google-cloud-cli-gke-gcloud-auth-plugin' 'git-lfs install --skip-repo' 'uv browser-use' 'uv git-filter-repo' 'repo openssh' 'systemctl sys enable --now sshd.service' \
   && ok "install_devtools end to end: groups run in order (pkgs, git-lfs, uv tools, sshd)" || bad "install_devtools: group order wrong: $(calls | tr '\n' ',')"
 
 # a failing group (non-zero return) must not stop the later groups, and the module still succeeds

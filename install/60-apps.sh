@@ -182,6 +182,38 @@ _apps_host_extras() {
   fi
 }
 
+# The full google-cloud-cli (AUR, /opt/google-cloud-cli, what the reference host runs; the GKE auth plugin depends on
+# it). A base image may ship google-cloud-cli-lite instead: it provides `gcloud` (so a `command -v gcloud` test would
+# wrongly say "present") but conflicts with the full package and does not satisfy the plugin's dependency. Migrate it:
+# remove -lite (only the package; ~/.config/gcloud is untouched), install the full one, and put -lite back if that
+# fails so an existing gcloud is never lost. Idempotent; never fatal.
+_gcloud_full_cli() {
+  if _pkg_present google-cloud-cli; then
+    log "present: google-cloud-cli"
+    return 0
+  fi
+  if _pkg_present google-cloud-cli-lite; then
+    log "migrating google-cloud-cli-lite -> google-cloud-cli"
+    if ! { sudo pacman -Rdd --noconfirm google-cloud-cli-lite 2>/dev/null ||
+      pkexec pacman -Rdd --noconfirm google-cloud-cli-lite 2>/dev/null; }; then
+      warn "could not remove google-cloud-cli-lite (needed before the full package): sudo pacman -Rdd google-cloud-cli-lite; then re-run module apps"
+      return 0
+    fi
+    _aur_add google-cloud-cli
+    if ! _pkg_present google-cloud-cli; then
+      warn "full google-cloud-cli failed; restoring google-cloud-cli-lite"
+      omarchy pkg add google-cloud-cli-lite 2>/dev/null || omarchy pkg aur add google-cloud-cli-lite ||
+        warn "could not restore google-cloud-cli-lite: omarchy pkg aur add google-cloud-cli-lite"
+    fi
+    return 0
+  fi
+  if command -v gcloud >/dev/null 2>&1; then
+    log "gcloud present (not a pacman package): leaving it"
+    return 0
+  fi
+  _aur_add google-cloud-cli
+}
+
 install_apps() {
   # --- Beekeeper ---
   if command -v beekeeper-studio >/dev/null 2>&1 || _pkg_present beekeeper-studio; then
@@ -245,11 +277,7 @@ install_apps() {
 
   # --- Cloud CLIs ---
   _repo_add aws-cli-v2
-  if command -v gcloud >/dev/null 2>&1 || _pkg_present google-cloud-cli; then
-    log "gcloud present"
-  else
-    _aur_add google-cloud-cli
-  fi
+  _gcloud_full_cli
   if command -v mise >/dev/null 2>&1; then
     log "mise install (tools from ~/.config/mise/config.toml)"
     mise install || warn "mise install had errors"
