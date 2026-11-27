@@ -35,6 +35,44 @@ _ensure_warp_service() {
   fi
 }
 
+# Print the mpv hwdec value for the GPU vendor found under a sysfs root.
+# _mpv_hwdec_for_gpu [sysroot]   (default /sys; tests pass a fake tree)
+# Reads <root>/class/drm/card*/device/vendor and <root>/module/nvidia.
+_mpv_hwdec_for_gpu() {
+  _root=${1:-/sys}
+  _hw=no
+  for _v in "$_root"/class/drm/card*/device/vendor; do
+    [ -r "$_v" ] || continue
+    case "$(cat "$_v" 2>/dev/null)" in
+      0x1002 | 0x8086) _hw=vaapi; break ;;
+      0x10de)
+        if [ -d "$_root/module/nvidia" ]; then _hw=nvdec; else _hw=vaapi; fi
+        break ;;
+    esac
+  done
+  printf '%s\n' "$_hw"
+}
+
+# Write ~/.config/mpv/gpu.conf (generated per machine, never stowed). Idempotent.
+_mpv_gpu_conf() {
+  _hw=$(_mpv_hwdec_for_gpu "${1:-/sys}")
+  _dir=${MPV_CONF_DIR:-$HOME/.config/mpv}
+  _f="$_dir/gpu.conf"
+  ensure_dir "$_dir"
+  _new=$(printf '%s\n' \
+    '# Generated per machine by install/60-apps.sh from the GPU vendor; do not edit or commit.' \
+    "hwdec=$_hw")
+  if [ -f "$_f" ] && [ "$(cat "$_f")" = "$_new" ]; then
+    log "mpv gpu.conf up to date (hwdec=$_hw)"
+  else
+    printf '%s\n' "$_new" >"$_f"
+    log "mpv gpu.conf: hwdec=$_hw"
+  fi
+  case "$_hw" in
+    vaapi) _repo_add libva-utils ;;
+  esac
+}
+
 install_apps() {
   # --- Beekeeper ---
   if command -v beekeeper-studio >/dev/null 2>&1 || _pkg_present beekeeper-studio; then
@@ -107,6 +145,9 @@ install_apps() {
     log "mise install (tools from ~/.config/mise/config.toml)"
     mise install || warn "mise install had errors"
   fi
+
+  # --- mpv hardware decoding (per-GPU, see _mpv_gpu_conf) ---
+  _mpv_gpu_conf
 
   # --- Web apps ---
   _webapp Trello https://trello.com discord

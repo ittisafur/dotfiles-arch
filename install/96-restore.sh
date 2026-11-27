@@ -10,6 +10,7 @@
 #                                      RESTORE_WORKS_BACKGROUND=1 starts works in the background instead.
 #   adopt-git    (tier 2)              `bak adopt-git`: clones the repos restore-work deferred (idempotent).
 #   restore-rest (tier 2)              browsers (+ keyring, moved in whole) and media, in the background.
+#   first-backup (tier 2, after project-deps)  local `bak run` of the finished state (see install_first_backup).
 # main.sh runs the `backup` module with BACKUP_ADOPT=0; the adopts live here so tier 1 never waits on them.
 # Every failure is reported (the module returns non-zero) so it lands in FAIL_LIST / the tier-2 notification.
 
@@ -75,4 +76,39 @@ install_restore_rest() {
   "$_bak" adopt media --background || { warn "could not start the media restore"; _rfail=1; }
   warn "browsers restore in the background: keep browsers closed until 'bak status' shows it done, then log out/in once (keyring)"
   [ "$_rfail" -eq 0 ]
+}
+
+# first-backup (tier 2, LAST of the restore steps): snapshot the finished restored state locally so a new PC is not
+# "NO SNAPSHOT" until the daily timers fire. LOCAL only (`bak run`): never pushes; the 15-min bak-push timer uploads.
+#   Guards (log + return 0): not restored / backup not configured, BACKUP_NO_SYSTEMD (test rigs, CI), a VM
+#   (FIRST_BACKUP_IN_VM=1 overrides), tag already has a local run (idempotent), its adopt still running (would snapshot
+#   a half-restored tree). browsers/tabs are skipped by bak itself while a browser runs.
+#   FIRST_BACKUP_TAGS (default: learnings works history media browsers tabs), FIRST_BACKUP_TIMEOUT (900 s per tag).
+# A failed or timed-out tag only warns: the module still succeeds.
+install_first_backup() {
+  _restore_wanted || return 0
+  if [ -n "${BACKUP_NO_SYSTEMD:-}" ]; then
+    log "first-backup: BACKUP_NO_SYSTEMD set (test rig / no user manager): skipped"
+    return 0
+  fi
+  if [ -z "${FIRST_BACKUP_IN_VM:-}" ] && command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet; then
+    log "first-backup: virtual machine: skipped (FIRST_BACKUP_IN_VM=1 to override)"
+    return 0
+  fi
+  _bak=$(_bak_bin)
+  _st=${BAK_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/bak}
+  _tmo=${FIRST_BACKUP_TIMEOUT:-900}
+  for _t in ${FIRST_BACKUP_TAGS:-learnings works history media browsers tabs}; do
+    if [ -s "$_st/last-$_t.ts" ]; then log "first-backup: $_t already has a local run: skipped"; continue; fi
+    if [ -r "$_st/adopt-$_t.status" ] && grep -q '^state=\(running\|starting\)' "$_st/adopt-$_t.status"; then
+      log "first-backup: $_t restore still running: skipped (the timer will snapshot it)"; continue
+    fi
+    log "first-backup: bak run $_t (local only, max ${_tmo}s)"
+    if command -v timeout >/dev/null 2>&1; then
+      timeout -k 30 "$_tmo" "$_bak" run "$_t" || warn "first-backup: $_t failed or timed out (the timer retries; bak status)"
+    else
+      "$_bak" run "$_t" || warn "first-backup: $_t failed (the timer retries; bak status)"
+    fi
+  done
+  return 0
 }

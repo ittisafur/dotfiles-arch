@@ -2,7 +2,7 @@
 # Ensure repo at ~/dotfiles and stow packages.
 
 # Packages stowed by default (waybar + zsh intentionally excluded — bash only).
-STOW_PACKAGES="bin bash lazyvim mise tmux omarchy hyprland gcp-scripts"
+STOW_PACKAGES="bin bash lazyvim mise tmux omarchy hyprland gcp-scripts mpv"
 
 _stow_package() {
   _pkg=$1
@@ -105,6 +105,12 @@ install_dotfiles() {
         ensure_dir "$HOME/.config/tmux"
         if [ -e "$HOME/.config/tmux/tmux.conf" ] && [ ! -L "$HOME/.config/tmux/tmux.conf" ]; then
           backup_path "$HOME/.config/tmux/tmux.conf"
+        fi
+        ;;
+      mpv)
+        ensure_dir "$HOME/.config/mpv"
+        if [ -e "$HOME/.config/mpv/mpv.conf" ] && [ ! -L "$HOME/.config/mpv/mpv.conf" ]; then
+          backup_path "$HOME/.config/mpv/mpv.conf"
         fi
         ;;
       lazyvim)

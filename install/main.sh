@@ -32,13 +32,13 @@ set -eu
 # blocks the clone.
 TIER1_MODULES="deps dirs dotfiles tokens bash git backup restore-work repos mise-core docker postgres mysql"
 # Tier 2: everything else (AUR apps, desktop polish, agents, full mise, nvim, big restores, per-project deps).
-TIER2_MODULES="hypr bar apps trackers tailscale remote-wsl passwords devtools jupyter nvim gcloud bengali cursor-agent hermes claude-plugins claude-skills agent-skills hindsight adopt-git repos-extra restore-rest project-deps virt boot-agent"
+TIER2_MODULES="hypr bar apps trackers tailscale remote-wsl passwords devtools jupyter nvim gcloud bengali cursor-agent hermes claude-plugins claude-skills agent-skills hindsight adopt-git repos-extra restore-rest project-deps first-backup virt boot-agent"
 # Critical modules abort the run when they fail.
 CRITICAL="deps dirs dotfiles"
 # Things no installer can do for you; printed at the end of tier 1 and in the tier-2 notification.
 MANUAL_LOGINS="gcloud auth login (x3: see install/README.md) | aws sso login | vercel login | railway login | firebase login | docker login | sudo tailscale up | bw login | log out/in once (docker group)"
 # Environment handed to the tier-2 unit (systemd-run does not inherit the caller's environment).
-TIER2_ENV="FORCE SKIP ONLY BAK_ADOPT_GIT_DEFER RESTORE_WORKS_BACKGROUND SUDO_NOPASSWD HERMES_DEFAULT BACKUP_NO_SYSTEMD BACKUP_PUSH_IN_VM FORCE_DB_RESET REPOS_FILE REPOS_CLASSES TAILSCALE_AUTHKEY BOOT_REPO BOOT_AGENT_PREFIX BOOT_AGENT_NO_PKG PROJECT_DEPS_ROOTS PROJECT_DEPS_TIMEOUT PROJECT_DEPS_DEPTH PROJECT_DEPS_ALL REMOTE_WSL_HOST REMOTE_WSL_USER WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP LANG"
+TIER2_ENV="FORCE SKIP ONLY BAK_ADOPT_GIT_DEFER RESTORE_WORKS_BACKGROUND SUDO_NOPASSWD HERMES_DEFAULT BACKUP_NO_SYSTEMD BACKUP_PUSH_IN_VM FIRST_BACKUP_IN_VM FIRST_BACKUP_TIMEOUT FIRST_BACKUP_TAGS BAK_STATE_DIR FORCE_DB_RESET REPOS_FILE REPOS_CLASSES TAILSCALE_AUTHKEY BOOT_REPO BOOT_AGENT_PREFIX BOOT_AGENT_NO_PKG PROJECT_DEPS_ROOTS PROJECT_DEPS_TIMEOUT PROJECT_DEPS_DEPTH PROJECT_DEPS_ALL REMOTE_WSL_HOST REMOTE_WSL_USER WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP LANG"
 
 TIER=${TIER:-auto}
 case "$TIER" in auto|all|1|2) ;; *) echo "error: TIER must be auto, all, 1 or 2 (got: $TIER)" >&2; exit 2 ;; esac
@@ -247,10 +247,13 @@ finish_tier2() {
   _state=done
   [ -n "$FAIL_LIST" ] && _state=failed
   # Per-project failures from project-deps (written by 97-project-deps.sh: failed=<list>).
-  _pdf=""
-  [ -r "$LOG_DIR/project-deps.status" ] && _pdf=$(sed -n 's/^failed=//p' "$LOG_DIR/project-deps.status")
+  _pdf=""; _pda=""
+  if [ -r "$LOG_DIR/project-deps.status" ]; then
+    _pdf=$(sed -n 's/^failed=//p' "$LOG_DIR/project-deps.status")
+    _pda=$(sed -n 's/^attention=//p' "$LOG_DIR/project-deps.status")
+  fi
   write_tier2_status "state=$_state" "unit=${TIER2_UNIT:-foreground}" "log=${BOOTSTRAP_LOG:-}" \
-    "finished=$(date '+%F %T')" "ok=${OK_LIST# }" "failed=${FAIL_LIST# }" "project_deps_failed=$_pdf"
+    "finished=$(date '+%F %T')" "ok=${OK_LIST# }" "failed=${FAIL_LIST# }" "project_deps_failed=$_pdf" "project_deps_attention=$_pda"
   _tests=""
   if [ -n "${TIER2_UNIT:-}" ] && [ -x "$INSTALL_DIR/test.sh" ]; then
     log "==== install/test.sh (full) ===="
@@ -260,6 +263,7 @@ finish_tier2() {
     if [ "$_state" = done ]; then _title="dotfiles: tier 2 done"; _urg=normal; else _title="dotfiles: tier 2 finished with failures"; _urg=critical; fi
     _body="${FAIL_LIST:+failed:$FAIL_LIST
 }${_pdf:+project-deps failed: $_pdf
+}${_pda:+project-deps needs attention: $_pda
 }${_tests:+$_tests
 }Re-login: $MANUAL_LOGINS
 log: ${BOOTSTRAP_LOG:-}"

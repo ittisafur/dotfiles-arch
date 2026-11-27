@@ -16,7 +16,7 @@ FORCE=1 ./install/main.sh
 | Tier | How | Modules (in order) |
 |------|-----|--------------------|
 | 1 | foreground (target ≤ 10 min) | `deps dirs dotfiles tokens bash git backup restore-work repos mise-core docker postgres mysql` |
-| 2 | detached `systemd-run --user --unit=dotfiles-tier2-<ts>` | `hypr bar apps trackers tailscale remote-wsl passwords devtools jupyter nvim gcloud bengali cursor-agent hermes claude-plugins claude-skills agent-skills hindsight adopt-git repos-extra restore-rest project-deps virt boot-agent` |
+| 2 | detached `systemd-run --user --unit=dotfiles-tier2-<ts>` | `hypr bar apps trackers tailscale remote-wsl passwords devtools jupyter nvim gcloud bengali cursor-agent hermes claude-plugins claude-skills agent-skills hindsight adopt-git repos-extra restore-rest project-deps first-backup virt boot-agent` |
 
 ```sh
 ./install/main.sh --list                 # print both tiers (SKIP/ONLY applied), run nothing
@@ -136,7 +136,7 @@ Module `virt` sets up libvirt/qemu on the host.
 |-----------|--------------|
 | `deps` | Install `stow` |
 | `dirs` | Create `~/Works`, `~/Projects`, `~/.env` (+ DB defaults), `~/.tokens`, … |
-| `dotfiles` | Stow `bin bash lazyvim mise tmux omarchy hyprland gcp-scripts` |
+| `dotfiles` | Stow `bin bash lazyvim mise tmux omarchy hyprland gcp-scripts mpv` (an existing real `~/.config/mpv/mpv.conf` is backed up first) |
 | `git` | Stow `git` (`~/.config/git/dotfiles.gitconfig`: identity, pull/push defaults) and `[include]` it from `~/.config/git/config` (Omarchy's file stays); `gh auth setup-git` when gh is logged in |
 | `mise-core` | `mise install node pnpm python uv go` only (`MISE_CORE_TOOLS`); the rest comes with `devtools` |
 | `docker` | Docker + compose/buildx, `docker.service`, docker group (FORCE=1); `devtools` repeats it idempotently |
@@ -144,11 +144,12 @@ Module `virt` sets up libvirt/qemu on the host.
 | `restore-work` | With `BACKUP_ADOPT=1` (bootstrap.sh): `bak adopt learnings`, then `bak adopt works` in the foreground (`.env` files, non-git work dirs, unpushed git state; clones fully pushed repos itself). Runs before `repos` (which then skips every dir that already has `.git`). Third-party clones (repos.tsv `fork`/`ref`, `Works/OSS/*`) are deferred with `BAK_ADOPT_GIT_DEFER` (override it to change the globs). Any failure fails the module. `RESTORE_WORKS_BACKGROUND=1` backgrounds works |
 | `adopt-git` | Tier 2: `bak adopt-git` clones the repos `restore-work` deferred (idempotent) |
 | `restore-rest` | With `BACKUP_ADOPT=1`: `bak adopt browsers` + `media` in the background |
-| `project-deps` | Every dir under `~/Works` `~/Projects` with a lockfile: pnpm/bun/yarn/npm, `uv sync`, `poetry install`, `cargo fetch`, `go mod download`, `composer install`; per-project timeout (`PROJECT_DEPS_TIMEOUT`, 600 s) and log in `~/.local/state/dotfiles/project-deps/`; skips a project when its success stamp (`project-deps/stamps/`, lockfile sha256, written only after a clean install) matches and the dep dir exists, and skips third-party clones (`PROJECT_DEPS_ALL=1`); project-local `mise install` output goes to the same log; any failure fails the module (`failed=<list>` in the tier-2 status/notification) |
+| `project-deps` | Every dir under `~/Works` `~/Projects` with a lockfile: pnpm/bun/yarn/npm, `uv sync`, `poetry install`, `cargo fetch`, `go mod download`, `composer install`; per-project timeout (`PROJECT_DEPS_TIMEOUT`, 600 s) and log in `~/.local/state/dotfiles/project-deps/`; skips a project when its success stamp (`project-deps/stamps/`, lockfile sha256, written only after a clean install) matches and the dep dir exists, and skips third-party clones (`PROJECT_DEPS_ALL=1`); project-local `mise install` output goes to the same log; a real failure fails the module (`failed=<path: reason; …>` in the tier-2 status/notification), while a project's own problem (lockfile older than `package.json`, pnpm build scripts not approved, a global mise tool failing with the project's tools present) is listed as `attention=` and does not; pnpm runs via `mise exec pnpm@<major>` when `engines.pnpm` excludes the installed major |
+| `first-backup` | Tier 2, after `project-deps`: with `BACKUP_ADOPT=1` and a restic password, runs the LOCAL `bak run` for learnings works history media browsers tabs once so a new PC has snapshots at once instead of after the daily timers. Never pushes (the 15-min `bak-push.timer` does). Skipped (logged, rc 0) with `BACKUP_NO_SYSTEMD`, inside a VM (`FIRST_BACKUP_IN_VM=1` overrides), for a tag that already ran locally, or whose adopt is still running; a browser being open is skipped by bak. `FIRST_BACKUP_TIMEOUT` (900 s per tag), `FIRST_BACKUP_TAGS`. A failure only warns |
 | `hypr` | Wire `hypr.personal`, reload Hyprland |
 | `bar` | Quickshell bar scripts + `omarchy restart shell` |
 | `tokens` | `~/.tokens` + bash `exports.sh` (gitignored) |
-| `apps` | Beekeeper, WARP, Mailspring, Slack, Postman, aws/gcloud, cloudflared, webapps |
+| `apps` | Beekeeper, WARP, Mailspring, Slack, Postman, aws/gcloud, cloudflared, webapps; writes the unstowed per-machine `~/.config/mpv/gpu.conf` (`hwdec` from the GPU vendor: AMD/Intel `vaapi`, NVIDIA `nvdec` if the module is loaded else `vaapi`, otherwise `no`) and installs `libva-utils` for vaapi |
 | `trackers` | AUR: `electron36-bin` (prebuilt) + Upwork + upwork-wayland + TopTracker |
 | `tailscale` | Package + `tailscaled` + operator + Taildrop receive + bar plugin + admin webapp (login non-blocking; optional `TAILSCALE_AUTHKEY`) |
 | `remote-wsl` | Client ed25519 key + `~/.ssh/config` Hosts `wsl`/`win`/`ittisafur` (User `itti`; override `REMOTE_WSL_HOST` / `REMOTE_WSL_USER`). WSL host setup: `install/wsl/` |

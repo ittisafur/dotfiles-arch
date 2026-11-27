@@ -726,6 +726,51 @@ else
   bad "bindings missing Bitwarden"
 fi
 
+# first-backup: registered late in tier 2 (after project-deps), helper exists, local-only (no push / network)
+if grep -Eq '^TIER2_MODULES=.*project-deps first-backup' "$DOTFILES_ROOT/install/main.sh" \
+  && grep -q '^install_first_backup()' "$DOTFILES_ROOT/install/96-restore.sh"; then
+  ok "first-backup registered after project-deps (tier 2)"
+else
+  bad "first-backup missing from TIER2_MODULES or install_first_backup not defined"
+fi
+if sed -n '/^install_first_backup()/,/^}/p' "$DOTFILES_ROOT/install/96-restore.sh" | grep -Eq 'bak[" ]+push|\$_bak" push|curl|wget|restic_repository'; then
+  bad "install_first_backup must stay local (no push / network)"
+else
+  ok "install_first_backup is local-only"
+fi
+
+# project-deps: pnpm engine pin + one-line failure reasons (helpers run against fake project dirs and a fake pnpm)
+_pdt=$(mktemp -d)
+sed -n '/^_pd_last()/,/^}/p;/^_pd_reason()/,/^}/p;/^_pd_pnpm_pin()/,/^}/p' "$DOTFILES_ROOT/install/97-project-deps.sh" >"$_pdt/h.sh"
+mkdir -p "$_pdt/bin" "$_pdt/p1" "$_pdt/p2"
+printf '#!/bin/sh\necho 12.23.0\n' >"$_pdt/bin/pnpm"; chmod +x "$_pdt/bin/pnpm"
+printf '{\n  "engines": {\n    "pnpm": "^9 || ^10 || ^11"\n  }\n}\n' >"$_pdt/p1/package.json"
+printf '{\n  "engines": {\n    "pnpm": ">=9"\n  }\n}\n' >"$_pdt/p2/package.json"
+printf '==== t: pnpm install\nERR_PNPM_OUTDATED_LOCKFILE x\n' >"$_pdt/l1"
+_p1=$(PATH="$_pdt/bin:$PATH" sh -c '. "$1"; _pd_pnpm_pin "$2"' _ "$_pdt/h.sh" "$_pdt/p1")
+_p2=$(PATH="$_pdt/bin:$PATH" sh -c '. "$1"; _pd_pnpm_pin "$2"' _ "$_pdt/h.sh" "$_pdt/p2")
+_r1=$(sh -c '. "$1"; _pd_reason "$2"' _ "$_pdt/h.sh" "$_pdt/l1")
+if [ "$_p1" = "pnpm@11" ] && [ -z "$_p2" ]; then ok "project-deps: pnpm pinned only when engines.pnpm excludes the installed major"; else bad "project-deps pnpm pin (got '$_p1' / '$_p2')"; fi
+case "$_r1" in *"lockfile out of date"*) ok "project-deps: stale lockfile gets a readable reason" ;; *) bad "project-deps reason (got '$_r1')" ;; esac
+rm -rf "$_pdt"
+
+# bootstrap: escalating retry lines and 3 passphrase tries inside the 60 s window
+if grep -q '^nag_otp()' "$DOTFILES_ROOT/install/bootstrap.sh" && grep -q '^nag_pass()' "$DOTFILES_ROOT/install/bootstrap.sh" \
+  && sed -n '/^decrypt_bundle()/,/^}/p' "$DOTFILES_ROOT/install/bootstrap.sh" | grep -q '_pa" -ge 3'; then
+  ok "bootstrap: OTP/passphrase retry lines and 3 passphrase tries"
+else
+  bad "bootstrap: retry lines or the 3-try passphrase loop missing"
+fi
+_dd=$(mktemp -d)
+sed -n '/^decrypt_bundle()/,/^}/p' "$DOTFILES_ROOT/install/bootstrap.sh" >"$_dd/a"
+sed -n '/^decrypt_bundle()/,/^}/p' "$DOTFILES_ROOT/bin/.local/bin/secrets-import" >"$_dd/b"
+if [ -s "$_dd/a" ] && cmp -s "$_dd/a" "$_dd/b"; then
+  ok "decrypt_bundle identical in bootstrap.sh and secrets-import"
+else
+  bad "decrypt_bundle drifted between bootstrap.sh and secrets-import"
+fi
+rm -rf "$_dd"
+
 # --- one-click / backup / VM rig (presence + syntax; behaviour is covered by install/vm) ---
 for _f in bin/.local/bin/secrets-export bin/.local/bin/secrets-import bin/.local/bin/bak bin/.local/bin/boot-publish bin/.local/bin/boot-otp-setup bin/.local/bin/sync-shutdown \
   install/bootstrap.sh install/main.sh install/25-git.sh install/55-workdev.sh install/96-restore.sh install/97-project-deps.sh install/66-jupyter.sh install/ipython-nvim-markdown.py install/68-nvim.sh install/92-repos.sh install/93-backup.sh install/94-virt.sh install/95-boot-agent.sh \
@@ -851,6 +896,28 @@ if grep -Fq 'sync-status.sh' "$HOME/.config/omarchy/shell.json" 2>/dev/null; the
 else
   bad "shell.json has no sync module"
 fi
+
+# mpv: stowed common config + generated per-machine gpu.conf matching the detected GPU vendor
+if [ -L "$HOME/.config/mpv/mpv.conf" ] \
+  && case "$(readlink -f "$HOME/.config/mpv/mpv.conf")" in "$DOTFILES_ROOT"/mpv/*) true ;; *) false ;; esac; then
+  ok "mpv.conf is stow symlink into the repo"
+else
+  bad "~/.config/mpv/mpv.conf should be a symlink into dotfiles (stow mpv)"
+fi
+if [ -f "$HOME/.config/mpv/gpu.conf" ]; then
+  # shellcheck disable=SC1091
+  _mpv_hw_want=$( (. "$DOTFILES_ROOT/install/60-apps.sh"; _mpv_hwdec_for_gpu) )
+  _mpv_hw_have=$(sed -n 's/^hwdec=//p' "$HOME/.config/mpv/gpu.conf")
+  if [ "$_mpv_hw_have" = "$_mpv_hw_want" ]; then
+    ok "mpv gpu.conf hwdec=$_mpv_hw_have matches detected GPU"
+  else
+    bad "mpv gpu.conf hwdec=$_mpv_hw_have, detected GPU wants $_mpv_hw_want (rerun module apps)"
+  fi
+else
+  bad "missing ~/.config/mpv/gpu.conf (module apps)"
+fi
+
+if sh "$DOTFILES_ROOT/install/tests/bak-chunker.sh"; then ok "bak chunker alignment + push guard"; else bad "bak chunker alignment + push guard"; fi
 
 if [ "$fail" -ne 0 ]; then
   printf '\n%s\n' "tests FAILED"
