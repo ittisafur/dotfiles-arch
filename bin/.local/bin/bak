@@ -2051,6 +2051,8 @@ status_secrets_line() { # one informational line about the secrets bundle; NEVER
   grep -qF -e '--check' "$se" 2>/dev/null || return 0
   out=$(timeout 20 "$se" --check 2>/dev/null </dev/null) || rc=$?
   out=$(printf '%s' "$out" | tr '\n\t' '  ' | tr -cd '[:print:]' | cut -c1-200)
+  # No stamp = secrets-export never ran on THIS machine (a freshly restored PC): nothing to be stale against, say nothing.
+  case $out in "no stamp"*|*"no stamp ("*) return 0 ;; esac
   case $rc in
     0) say "secrets bundle: up to date" ;;
     1) say "secrets bundle stale${out:+: changed since the last export: $out} (run: secrets-export)" ;;

@@ -36,7 +36,7 @@ cat >"$STUB/secrets-export" <<'EOF'
 #!/bin/sh
 # stub of the real tool: only knows --check (exit 0 fresh, 1 changed + names, other = trouble)
 [ "${1:-}" = --check ] || exit 64
-[ "${STUB_SE_RC:-1}" != 1 ] || printf 'alpha\nbeta\n'
+if [ -n "${STUB_SE_OUT:-}" ]; then printf '%s\n' "$STUB_SE_OUT"; elif [ "${STUB_SE_RC:-1}" = 1 ]; then printf 'alpha\nbeta\n'; fi
 exit "${STUB_SE_RC:-1}"
 EOF
 # bak stand-in for sync-shutdown: records every call, reports nothing to do
@@ -192,6 +192,8 @@ rc_none=$(st_rc none); grep -qi 'secrets bundle' "$T/se.out" && bad "secrets lin
 rc1=$(st_rc 1)
 if grep -q 'secrets bundle stale.*alpha beta' "$T/se.out"; then ok "bak status prints 'secrets bundle stale' with the changed names (stub --check rc 1)"; else bad "no stale line: $(grep -i secrets "$T/se.out")"; fi
 rc0=$(st_rc 0); grep -q 'secrets bundle: up to date' "$T/se.out" && ok "bak status says up to date for --check rc 0" || bad "no fresh line for rc 0"
+rcns=$(env HOME="$N4" BAK_STATE_DIR="$S4" PATH="$PATH_STUB" STUB_SE_RC=1 STUB_SE_OUT="no stamp (/x/secrets-export.stamp): run secrets-export once" "$BAK" status >"$T/se.out" 2>&1 && echo 0 || echo $?)
+if grep -qi 'secrets bundle' "$T/se.out"; then bad "no stamp (freshly restored PC) still prints a secrets bundle line"; else ok "bak status says nothing about the bundle when no stamp exists (freshly restored PC)"; fi
 rc9=$(st_rc 9); grep -qi 'secrets bundle' "$T/se.out" && bad "unknown --check result (rc 9) printed a line"
 if [ "$rc_none" = "$rc1" ] && [ "$rc1" = "$rc0" ] && [ "$rc0" = "$rc9" ]; then ok "the secrets line never changes bak status's exit code (all $rc1)"
 else bad "exit codes differ: none=$rc_none stale=$rc1 fresh=$rc0 unknown=$rc9"; fi
