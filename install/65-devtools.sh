@@ -11,6 +11,60 @@ _in_docker_group_configured() {
   getent group docker 2>/dev/null | grep -qE "(^|,)${USER:-$(id -un)}(,|$)"
 }
 
+# Repo packages the host has: git-lfs, clang/llvm toolchain, just, speedtest-cli.
+DEVTOOLS_EXTRA_PKGS="git-lfs clang llvm just speedtest-cli"
+# AUR only (not in the sync dbs): needs google-cloud-cli from the apps module.
+DEVTOOLS_AUR_PKGS="google-cloud-cli-gke-gcloud-auth-plugin"
+# `uv tool install` names (CLIs installed into ~/.local/bin).
+DEVTOOLS_UV_TOOLS="browser-use git-filter-repo"
+
+_devtools_pkgs() {
+  for _dp in $DEVTOOLS_EXTRA_PKGS; do
+    _repo_add "$_dp"
+  done
+  for _dp in $DEVTOOLS_AUR_PKGS; do
+    _aur_add "$_dp"
+  done
+}
+
+# git-lfs: the package plus the user filters. The real work is git_lfs_setup (install/25-git.sh, tier 1, because the
+# stowed global hooks make every push fail without git-lfs); this repeats it idempotently.
+_devtools_git_lfs() {
+  git_lfs_setup
+}
+
+_uv_tool_present() {
+  NO_COLOR=1 uv tool list 2>/dev/null | grep -q "^$1 "
+}
+
+_devtools_uv_tools() {
+  if ! command -v uv >/dev/null 2>&1; then
+    warn "uv missing: skipping uv tools ($DEVTOOLS_UV_TOOLS)"
+    return 0
+  fi
+  for _ut in $DEVTOOLS_UV_TOOLS; do
+    if _uv_tool_present "$_ut"; then
+      log "present: uv tool $_ut"
+    else
+      log "uv tool install $_ut"
+      uv tool install "$_ut" || warn "failed: uv tool $_ut"
+    fi
+  done
+}
+
+# Inbound ssh (system unit). authorized_keys itself arrives through the secrets bundle.
+_devtools_sshd() {
+  _repo_add openssh
+  if systemctl is-enabled --quiet sshd.service 2>/dev/null && systemctl is-active --quiet sshd.service 2>/dev/null; then
+    log "present: sshd.service enabled and active"
+    return 0
+  fi
+  log "enabling sshd.service"
+  sudo systemctl enable --now sshd.service 2>/dev/null || \
+    pkexec systemctl enable --now sshd.service 2>/dev/null || \
+    warn "enable sshd manually: sudo systemctl enable --now sshd.service"
+}
+
 install_devtools() {
   need_cmd omarchy
 
@@ -82,11 +136,16 @@ install_devtools() {
   else
     warn "kubectl missing — install via mise or pacman"
   fi
+  # clang/llvm/just/git-lfs/speedtest-cli + the GKE auth plugin (AUR, follows google-cloud-cli from the apps module)
+  _devtools_pkgs || warn "devtools group failed: packages"
   if command -v gke-gcloud-auth-plugin >/dev/null 2>&1; then
     log "gke-gcloud-auth-plugin present (GKE auth)"
   else
-    warn "gke-gcloud-auth-plugin missing — install google-cloud-cli (apps module)"
+    warn "gke-gcloud-auth-plugin missing — needs google-cloud-cli (apps module), then: omarchy pkg aur add google-cloud-cli-gke-gcloud-auth-plugin"
   fi
+  _devtools_git_lfs || warn "devtools group failed: git-lfs"
+  _devtools_uv_tools || warn "devtools group failed: uv tools"
+  _devtools_sshd || warn "devtools group failed: sshd"
 
   # --- Languages: prefer Omarchy/mise where possible; OpenJDK via pacman too ---
   _repo_add jdk-openjdk

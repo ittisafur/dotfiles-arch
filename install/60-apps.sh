@@ -73,6 +73,115 @@ _mpv_gpu_conf() {
   esac
 }
 
+# --- Apps the host has that the base installer never installed (browser profiles come back with
+# `bak adopt browsers`, the programs never did). Every list is a plain variable so the test can pin it. ---
+# Browsers: google-chrome + brave-bin live in the Omarchy repo, firefox in extra.
+APPS_BROWSER_PKGS="google-chrome brave-bin firefox"
+# Editors / chat / media / notes: cursor-bin + spotify (Omarchy repo), the rest (extra).
+APPS_DESKTOP_PKGS="cursor-bin signal-desktop obs-studio kdenlive xournalpp spotify"
+# Voice dictation: voxtype-bin (Omarchy repo) types through wtype in Wayland (output.mode = "type").
+APPS_VOXTYPE_PKGS="voxtype-bin wtype"
+# Omarchy-repo packages (Packager: Omarchy on the reference host): grok-bot desktop agent, `owe` (provides the
+# user unit owed.service), owe-lockfeed (lock-screen video feed plugin; does not depend on owe).
+APPS_HOST_PKGS="grok-bot owe owe-lockfeed"
+
+_apps_add_all() { # _apps_add_all "pkg pkg ..."  (repo packages; a failure of one never stops the rest)
+  for _ap in $1; do
+    _repo_add "$_ap"
+  done
+}
+
+_apps_browsers() { _apps_add_all "$APPS_BROWSER_PKGS"; }
+_apps_desktop() { _apps_add_all "$APPS_DESKTOP_PKGS"; }
+
+# Enable and start a systemd user unit; idempotent, never fatal. An enabled but stopped unit is started again.
+_user_unit_enable() {
+  _uu=$1
+  if ! systemctl --user show-environment >/dev/null 2>&1; then
+    warn "no systemd user manager here: enable $_uu later with: systemctl --user enable --now $_uu"
+    return 0
+  fi
+  if systemctl --user is-enabled --quiet "$_uu" 2>/dev/null; then
+    if systemctl --user is-active --quiet "$_uu" 2>/dev/null; then
+      log "present: $_uu enabled and active"
+    else
+      log "start (user): $_uu"
+      systemctl --user start "$_uu" >/dev/null 2>&1 ||
+        warn "$_uu is enabled but did not start (needs the graphical session): systemctl --user start $_uu"
+    fi
+    return 0
+  fi
+  log "enable --now (user): $_uu"
+  systemctl --user enable --now "$_uu" >/dev/null 2>&1 && return 0
+  # Starting needs the graphical session; enabling alone still wires it for the next login.
+  systemctl --user enable "$_uu" >/dev/null 2>&1 &&
+    { log "enabled $_uu (starts at next graphical login)"; return 0; }
+  warn "could not enable $_uu: systemctl --user enable --now $_uu"
+}
+
+# Stow the voxtype package (hand-made user unit + config) WITHOUT folding: ~/.config/systemd and ~/.config/voxtype
+# must stay real directories (`systemctl enable` and voxtype itself write next to these files). Absent package or
+# missing stow: the packaged unit/config are used instead. Existing real files are backed up (or dropped when identical).
+_voxtype_stow() {
+  _vd="${DOTFILES_ROOT:-$HOME/dotfiles}/voxtype"
+  if [ ! -d "$_vd" ]; then
+    log "voxtype stow package absent: using the packaged unit and config"
+    return 0
+  fi
+  if ! command -v stow >/dev/null 2>&1; then
+    warn "stow missing: voxtype unit/config not linked"
+    return 0
+  fi
+  ensure_dir "$HOME/.config/systemd/user"
+  ensure_dir "$HOME/.config/voxtype"
+  for _vf in .config/systemd/user/voxtype.service .config/voxtype/config.toml; do
+    [ -f "$_vd/$_vf" ] || continue
+    _vt="$HOME/$_vf"
+    if [ -e "$_vt" ] && [ ! -L "$_vt" ]; then
+      if cmp -s "$_vd/$_vf" "$_vt"; then rm -f "$_vt"; else backup_path "$_vt"; fi
+    fi
+  done
+  log "stow voxtype -> $HOME"
+  stow --no-folding -d "${DOTFILES_ROOT:-$HOME/dotfiles}" -t "$HOME" -R voxtype || warn "stow failed for voxtype"
+}
+
+# The whisper model the config asks for (default base.en); the daemon does not start without it.
+_voxtype_model() {
+  _vm=${VOXTYPE_MODEL:-}
+  if [ -z "$_vm" ]; then
+    _vm=$(sed -n 's/^model[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$HOME/.config/voxtype/config.toml" 2>/dev/null | head -n1)
+  fi
+  [ -n "$_vm" ] || _vm=base.en
+  _vmf="${XDG_DATA_HOME:-$HOME/.local/share}/voxtype/models/ggml-$_vm.bin"
+  if [ -s "$_vmf" ]; then
+    log "present: voxtype model $_vm"
+    return 0
+  fi
+  log "voxtype model: $_vm"
+  voxtype setup --download --model "$_vm" --quiet --no-post-install || warn "voxtype model download failed: voxtype setup --download --model $_vm"
+}
+
+_apps_voxtype() {
+  _apps_add_all "$APPS_VOXTYPE_PKGS"
+  if ! command -v voxtype >/dev/null 2>&1; then
+    warn "voxtype missing: skipping its unit and model"
+    return 0
+  fi
+  _voxtype_stow
+  _voxtype_model
+  _user_unit_enable voxtype.service
+}
+
+# owed.service (from `owe`) is the OWE wallpaper-engine daemon that owe-lockfeed plugs into.
+_apps_host_extras() {
+  _apps_add_all "$APPS_HOST_PKGS"
+  if _pkg_present owe; then
+    _user_unit_enable owed.service
+  else
+    warn "owe missing: owed.service not enabled"
+  fi
+}
+
 install_apps() {
   # --- Beekeeper ---
   if command -v beekeeper-studio >/dev/null 2>&1 || _pkg_present beekeeper-studio; then
@@ -155,6 +264,12 @@ install_apps() {
   # Prefer native slack when installed; webapp is fine as fallback bookmark
   _webapp Discord https://discord.com/channels/@me omarchy-discord
   _webapp Postman https://web.postman.co
+
+  # --- Browsers, desktop apps, voxtype, host extras (see the lists at the top of this file) ---
+  _apps_browsers || warn "apps group failed: browsers"
+  _apps_desktop || warn "apps group failed: desktop apps"
+  _apps_voxtype || warn "apps group failed: voxtype"
+  _apps_host_extras || warn "apps group failed: host extras"
 
   log "apps module finished"
 }
