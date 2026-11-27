@@ -1,0 +1,16 @@
+#!/bin/sh
+# Clipboard bridge to the golden test VM over SSH (Spice clipboard does not reach a Wayland guest).
+#   vmclip push    host clipboard -> guest clipboard   (then paste in the guest with Ctrl+Shift+V)
+#   vmclip pull    guest clipboard -> host clipboard
+# env: GOLDEN=omarchy-golden  VM_USER=tester  VM_IP=<ip>  (default: looked up with virsh)
+set -eu
+VM=${GOLDEN:-omarchy-golden}; U=${VM_USER:-tester}
+IP=${VM_IP:-$(virsh -c qemu:///system domifaddr "$VM" 2>/dev/null | awk '/ipv4/{sub("/.*","",$4);print $4;exit}')}
+[ -n "$IP" ] || { echo "vmclip: no IP for $VM (is it running?)" >&2; exit 1; }
+SSH="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR $U@$IP"
+ENV='export XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=wayland-1;'
+case "${1:-}" in
+  push) wl-paste -n | $SSH "$ENV setsid -f wl-copy >/dev/null 2>&1 </dev/stdin; sleep 0.5" ;;
+  pull) $SSH "$ENV wl-paste -n" | wl-copy ;;
+  *) echo "usage: vmclip push|pull" >&2; exit 2 ;;
+esac

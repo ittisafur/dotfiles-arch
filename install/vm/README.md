@@ -58,6 +58,8 @@ sh install/vm/check-browser-restore.sh /tmp/browser-restore-out   # RESULT=pass|
 /home/undefined/dotfiles/install/vm/launch-golden-migration-test.sh
 #   reverts `fresh`, prints credential paths, opens virt-manager console + web login
 install/vm/run-golden-migration-e2e.sh /tmp/golden-migration-e2e
+#   after the one-liner it also reads the guest's installer log and writes <outdir>/tier1.seconds (target TIER1_MAX_SECONDS=600) plus the 5 slowest modules.
+#   All Tier 3 scripts take SNAPSHOT=<name> (default `fresh`), e.g. SNAPSHOT=fresh-spice for the Spice/clipboard snapshot.
 #   then ONELINER_DONE=1 NO_REVERT=1 … after you finish the one-liner inside the guest
 ```
 

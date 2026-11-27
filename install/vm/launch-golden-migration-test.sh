@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Revert the golden VM to `fresh`, open the Spice console and the boot web login page,
+# Revert the golden VM to `${SNAPSHOT:-fresh}`, open the Spice console and the boot web login page,
 # and print where credentials live (paths only — never read token files).
 #
 #   /home/undefined/dotfiles/install/vm/launch-golden-migration-test.sh
@@ -23,8 +23,8 @@ EOF
 
 log() { printf '%s\n' "$*"; }
 
-log "Reverting $VM to snapshot fresh (running)…"
-$C snapshot-revert "$VM" fresh --running
+log "Reverting $VM to snapshot ${SNAPSHOT:-fresh} (running)…"
+$C snapshot-revert "$VM" "${SNAPSHOT:-fresh}" --running
 
 IP=''
 for _ in $(seq 1 90); do
@@ -34,6 +34,7 @@ for _ in $(seq 1 90); do
 done
 if [ -n "$IP" ]; then
   log "Guest IP: $IP  (ssh tester@$IP)"
+  "$HERE/guest-tz.sh" "tester@$IP" || true   # the reverted snapshot is back on Africa/Abidjan
 else
   log "Guest IP: not ready yet (check: virsh -c qemu:///system domifaddr $VM)"
 fi
@@ -46,7 +47,7 @@ log "  3. Enter OTP or backup phrase, then secrets bundle passphrase when asked"
 log "  4. Wait for install + bak adopt to finish"
 log ""
 log "=== When the one-liner is done on the guest ==="
-log "  ONELINER_DONE=1 NO_REVERT=1 $DOTFILES/install/vm/run-golden-migration-e2e.sh /tmp/golden-migration-e2e"
+log "  SNAPSHOT=${SNAPSHOT:-fresh} ONELINER_DONE=1 NO_REVERT=1 $DOTFILES/install/vm/run-golden-migration-e2e.sh /tmp/golden-migration-e2e"
 log ""
 
 CONSOLE="/usr/bin/python3 /usr/bin/virt-manager --connect qemu:///system --show-domain-console $VM"
