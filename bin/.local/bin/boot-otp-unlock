@@ -1,0 +1,39 @@
+#!/bin/sh
+# boot-otp-unlock: clear the boot Worker's OTP failure counters and locks (recovery from a lockout).
+# Needs the full bearer (~/.tokens/.boot): the web UI's scoped WEB_TOKEN deliberately cannot do this,
+# because lifting the locks removes the brute-force cap in front of /secrets.age. Replay protection
+# (the last accepted time-step) and used backup phrases are kept.
+#
+#   boot-otp-unlock            show status, unlock, show status again
+#   boot-otp-unlock --status   show status only
+#
+# Env: BOOT_URL (default https://boot.ittisafur.com), BOOT_ALLOW_BEARER_HOST (extra host allowed to receive the bearer).
+# The bearer goes to curl on stdin (never in argv) and only to an allowed https host. Values are never printed.
+
+set -eu
+
+BOOT_URL=${BOOT_URL:-https://boot.ittisafur.com}
+TOKEN_FILE=${BOOT_TOKEN_FILE:-$HOME/.tokens/.boot}
+
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+case "$BOOT_URL" in https://*) ;; *) die "BOOT_URL must be https" ;; esac
+host=${BOOT_URL#https://}; host=${host%%/*}
+case "$host" in *@*|*:*) die "BOOT_URL must not carry userinfo or a port" ;; esac
+host=$(printf '%s' "$host" | tr 'A-Z' 'a-z')
+allow=$(printf '%s' "${BOOT_ALLOW_BEARER_HOST:-}" | tr 'A-Z' 'a-z')
+[ "$host" = boot.ittisafur.com ] || { [ -n "$allow" ] && [ "$host" = "$allow" ]; } || die "refusing to send the bearer to $host"
+[ -r "$TOKEN_FILE" ] || die "no bearer at $TOKEN_FILE"
+
+call() { # method path
+  printf 'header = "Authorization: Bearer %s"\n' "$(tr -d '\n' <"$TOKEN_FILE")" \
+    | curl -fsS --max-time 20 -K - -X "$1" "$BOOT_URL$2"
+}
+status() {
+  call GET /otp-status | jq -r '"locks: global=\(.globalLockedUntilIso // "none") clients=\(.lockedClientCount)  fails: \(.globalFailsLastHour)/h \(.globalFailsLast24h)/24h  backup phrases left: \(.backupCodesRemaining)"'
+}
+
+status
+[ "${1:-}" = --status ] && exit 0
+call POST /otp-unlock | jq -c '{ok, cleared}'
+status

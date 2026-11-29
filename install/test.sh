@@ -802,7 +802,7 @@ else
 fi
 
 # --- one-click / backup / VM rig (presence + syntax; behaviour is covered by install/vm) ---
-for _f in bin/.local/bin/secrets-export bin/.local/bin/secrets-import bin/.local/bin/bak bin/.local/bin/boot-publish bin/.local/bin/boot-otp-setup bin/.local/bin/sync-shutdown \
+for _f in bin/.local/bin/secrets-export bin/.local/bin/secrets-import bin/.local/bin/bak bin/.local/bin/boot-publish bin/.local/bin/boot-otp-unlock bin/.local/bin/boot-otp-setup bin/.local/bin/sync-shutdown \
   install/bootstrap.sh install/main.sh install/25-git.sh install/55-workdev.sh install/96-restore.sh install/97-project-deps.sh install/66-jupyter.sh install/ipython-nvim-markdown.py install/68-nvim.sh install/92-repos.sh install/93-backup.sh install/94-virt.sh install/95-boot-agent.sh \
   install/vm/run.sh install/vm/test-run.sh; do
   if [ -f "$DOTFILES_ROOT/$_f" ]; then
