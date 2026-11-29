@@ -2716,7 +2716,7 @@ cmd_drill() {
 # ---------- Cloudflare cold tier (nothing is executed without --apply) ----------
 
 cmd_r2_setup() {
-  local apply=0 bucket=${BAK_R2_BUCKET:-levantar-backup} prefix=${BAK_R2_PREFIX:-restic} days=${BAK_R2_IA_DAYS:-90} a
+  local apply=0 bucket=${BAK_R2_BUCKET:-ittisafur-backup} prefix=${BAK_R2_PREFIX:-restic} days=${BAK_R2_IA_DAYS:-90} a
   for a in "$@"; do [ "$a" = --apply ] && apply=1; done
   local rule="restic-data-to-ia"
   cat <<EOF

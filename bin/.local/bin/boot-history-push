@@ -1,5 +1,5 @@
 #!/bin/sh
-# Encrypt browsing History/Bookmarks from bak history-stage and PUT to boot-worker (levantar-browse).
+# Encrypt browsing History/Bookmarks from bak history-stage and PUT to boot-worker (ittisafur-browse).
 # Same trust model as boot-agent browse-push: age to ~/.tokens/.browse_recipient, bearer ~/.tokens/.boot
 #
 #   boot-history-push [--dry-run]
