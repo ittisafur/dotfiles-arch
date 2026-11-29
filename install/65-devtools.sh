@@ -224,5 +224,5 @@ install_devtools() {
   fi
 
   log "devtools ready: docker java rust go lazygit lazydocker foot wget minikube"
-  log "k8s play: minikube start --driver=docker ; GKE: gcloud-hrh && kubectl get pods -A"
+  log "k8s play: minikube start --driver=docker ; GKE: gcloud-use <config> && kubectl get pods -A"
 }

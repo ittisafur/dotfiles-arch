@@ -1,0 +1,6 @@
+# Named gcloud configurations: one row each, tab-separated, '-' = empty column. Read by install/67-gcloud.sh (creates
+# them) and gcp-scripts' gcloud-use.sh (switches: gcloud-use NAME, alias gcloud-<NAME>). Work/client accounts are rows of
+# the private overlay's gcloud-accounts.tsv (same columns, appended; see private.example/gcloud-accounts.tsv.example).
+# options: adc = set the ADC quota project to the project and export GOOGLE_CLOUD_PROJECT on switch.
+# config	account	project	region	zone	cluster	options
+personal	ittisafur@gmail.com	ittisafurdotcom	-	-	-	-

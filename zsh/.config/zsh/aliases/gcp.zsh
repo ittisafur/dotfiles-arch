@@ -1,17 +1,7 @@
-# GCP Configuration Aliases
+# GCP configuration aliases (legacy zsh layer; the bash layer generates the same set in aliases.sh).
+# gcloud-use NAME switches to a configuration from install/gcloud-accounts.tsv or the private overlay's table.
+alias gcloud-use="source ~/.local/bin/gcp/gcloud-use.sh"
+alias gcloud-personal="gcloud-use personal"
 
-# HRH Support (Production)
-# Configuration for letters-app-445622 APIs with support account
-alias gcloud-hrh-support="source ~/.local/bin/gcp/gcloud-hrh-support.sh"
-
-# HRH (Staging)
-# Configuration for focal-slice-442417-n1 cluster with HRH account
-alias gcloud-hrh="source ~/.local/bin/gcp/gcloud-hrh.sh"
-
-# Research & Development
-# Configuration for research-n-develop504720-f5 with Vertex AI / Agent platform ADC
-alias gcloud-rnd="source ~/.local/bin/gcp/gcloud-rnd.sh"
-
-# Personal
-# Configuration for personal project with personal account
-alias gcloud-personal="gcloud config configurations activate personal"
+# Client accounts and project shortcuts: the private overlay (not in git), when present.
+[[ -r "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/private/aliases.sh" ]] && source "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/private/aliases.sh"

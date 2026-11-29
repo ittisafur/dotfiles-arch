@@ -54,21 +54,11 @@ storybook-static
 .serverless
 .aws-sam
 .stack-work
-# per-project (user decision 2026-11-17): old archive + regenerable exports
-**/Kanarys/WPprojects/storage-*.tar.gz
-**/home-reading-helper-backend/temp
+# Per-project patterns (client checkouts) live in the private overlay's bak-excludes.txt, read after this file.
 # WordPress: core is re-downloadable, ai1wm-backups are All-in-One Migration archives (backups of backups)
 ai1wm-backups
 wp-admin
 wp-includes
-# per-project (audit 2026-11-27): bundled WordPress plugins/themes of the old Kanarys export (re-downloadable; ~400 MB),
-# a 55 MB kubectl binary dropped into the HRH backend checkout. The custom code in there stays (negated patterns:
-# restic applies them in order, the last match wins; the parent dir itself is not excluded, only its children).
-**/WPprojects/storage-*/wp-content/plugins/*
-!**/WPprojects/storage-*/wp-content/plugins/scorecard-email-reminders
-**/WPprojects/storage-*/wp-content/themes/*
-!**/WPprojects/storage-*/wp-content/themes/*-child
-**/home-reading-helper-backend/kubectl
 # Agent-state credentials (learnings set). Scoped to the agent homes on purpose: a global *auth*/*token*/*credential*
 # would silently drop src/auth/, tokens.css, credentials helpers... from the works backup. Under .codex/.hermes/.cursor
 # every nested file is covered; under .claude only the top level and hooks (projects/ names derive from project paths).

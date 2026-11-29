@@ -93,6 +93,8 @@
 #   BAK_LIMIT_UPLOAD (KiB/s, default 2048, 0=off)  BAK_LIMIT_DOWNLOAD  BAK_PUSH_RETRIES (3)  BAK_PUSH_BACKOFF (30s)
 #   BAK_PUSH_ALERT_HOURS (24)  BAK_PUSH_TIMEOUT (21600s)  BAK_CONNECT_TIMEOUT (5s)  BAK_SOURCE=local|remote
 #   BAK_TOKENS_DIR BAK_STATE_DIR BAK_EXCLUDES BAK_CLAUDE_MEM_DIR BAK_WORKS_ROOTS BAK_NOTES_ROOT BAK_HOST
+#   Extra exclude patterns (client checkouts) come from the private overlay, when present:
+#   ${XDG_CONFIG_HOME:-~/.config}/dotfiles/private/bak-excludes.txt, applied after excludes.txt (every set but browsers)
 #   BAK_PROJECT_DISCOVERY (0=off) BAK_PROJECT_DEPTH (4) BAK_PROJECT_MAX_GB (5) BAK_PROJECT_MARKERS (override, space separated
 #   names/globs) BAK_PROJECT_EXCLUDE (space separated extra path globs)
 #   BAK_REMOTE_MAX_UNUSED (10%) BAK_REMOTE_MAX_REPACK (1G): R2 bills the daily PEAK; prune uploads repacked packs before deleting old ones, so this caps the spike
@@ -144,6 +146,7 @@ HS_STATE=$STATE_DIR/hindsight
 NOTES_ROOT=${BAK_NOTES_ROOT:-$HOME}
 BAK_HOST=${BAK_HOST:-$(hostname)}
 DOTFILES=${DOTFILES_ROOT:-$HOME/dotfiles}
+PRIVATE_EXCLUDES=${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/private/bak-excludes.txt   # optional, untracked
 WORKS_ROOTS=${BAK_WORKS_ROOTS:-"$HOME/Works $HOME/Projects $HOME/Documents $HOME/dotfiles"}
 LEARN_PATHS=${BAK_LEARN_PATHS:-"$HOME/.claude/projects $HOME/.claude/plans $HOME/.claude/CLAUDE.md $HOME/.claude/settings.json $HOME/.claude.json $HOME/.claude/history.jsonl $HOME/.claude/hooks $HOME/.hermes/state.db $HOME/.hermes/sessions $HOME/.hermes/memories $HOME/.hermes/SOUL.md $HOME/.hermes/kanban.db $HOME/.hermes/projects.db $HOME/.hermes/cron $HOME/.hermes/config.yaml $HOME/.codex/sessions $HOME/.codex/memories_1.sqlite $HOME/.codex/history.jsonl $HOME/.codex/config.toml $HOME/.codex/AGENTS.md $HOME/.codex/rules $HOME/.codex/hooks.json $HOME/.cursor/plans $HOME/.cursor/mcp.json $HOME/.cursor/hooks.json $HOME/.cursor/cli-config.json $HOME/Projects/agent-skills"}
 CHECK_SUBSET=${BAK_CHECK_SUBSET:-10%}
@@ -886,7 +889,7 @@ discover_projects() { # prints "path<TAB>marker<TAB>size_kb" for project dirs un
   while IFS= read -r ex; do
     case $ex in ''|'#'*|*/*) continue ;; esac
     prune+=(-name "$ex" -o); dux+=(--exclude="$ex")
-  done <"$f"
+  done < <(cat "$f"; [ ! -r "$PRIVATE_EXCLUDES" ] || cat "$PRIVATE_EXCLUDES")
   for n in $PROJECT_PRUNE_DEFAULT; do dux+=(--exclude="$n"); done
   # roots (works roots are covered whole) are not searched
   for n in $WORKS_ROOTS; do roots+=("$(readlink -m -- "$n")"); prune+=(-path "$(readlink -m -- "$n")" -o); done
@@ -1118,6 +1121,8 @@ backup_tag() { # tag dry-run(0/1)  — runs against the LOCAL repo only
   use_local
   local exf; if [ "$tag" = browsers ]; then exf=$(excludes_file excludes-browsers.txt); else exf=$(excludes_file); fi
   local -a args=(backup --host "$BAK_HOST" --tag "$tag" --exclude-file "$exf" --exclude-caches --retry-lock 10m)
+  # The private overlay's patterns go after the tracked ones (restic: the last matching pattern wins). Never for browsers.
+  if [ "$tag" != browsers ] && [ -r "$PRIVATE_EXCLUDES" ]; then args+=(--exclude-file "$PRIVATE_EXCLUDES"); fi
   # Snapshots made inside a VM carry the extra tag `vm`: `bak adopt` skips them (BAK_ADOPT_ALLOW_VM=1 allows them).
   in_vm && args+=(--tag vm)
   [ "$dry" = 1 ] && args+=(--dry-run -vv)

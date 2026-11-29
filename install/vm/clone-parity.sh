@@ -11,8 +11,9 @@
 #
 # Sections (PARITY_SKIP="a b ..." skips any of them, on both machines):
 #   a git repos under ~/Works ~/Projects (depth <= 6): remote, branch, .git, dirty count, unpushed count
-#   b file list (path + size) under ~/Works ~/Projects ~/Documents, minus restic/.config/backup/excludes.txt and .git
-#   c names of .env files, ~/.tokens, ~/.ssh, ~/.cloudflared
+#   b file list (path + size) under ~/Works ~/Projects ~/Documents, minus restic/.config/backup/excludes.txt, the private
+#     overlay's bak-excludes.txt (when present) and .git
+#   c names of .env files, ~/.tokens, ~/.ssh, ~/.cloudflared, ~/.config/dotfiles/private (the private overlay)
 #   d stow links into ~/dotfiles under ~/.config, ~ and ~/.local/bin
 #   e mise tools (`mise ls --current`)        f enabled systemd user units
 #   g explicitly installed packages (pacman -Qqe)
@@ -39,12 +40,14 @@ bound() { _s=$1; shift; if have timeout; then timeout "$_s" "$@"; else "$@"; fi;
 # keys from stdin lines "rel<TAB>value" -> section lines
 to_sec() { awk -F'\t' -v s="$1" '{ v=$2; if (v=="") v="-"; print s "\t" $1 "\t" v }'; }
 
-# find(1) expression from restic's excludes.txt: bare names -> -name, **/x -> -path */x, negations kept alive
+# find(1) expression from restic's excludes.txt, then the private overlay's bak-excludes.txt when present (bak reads both,
+# in that order): bare names -> -name, **/x -> -path */x, negations kept alive
 build_excludes() {
   _ex=$(dirname "$SELF")/../../restic/.config/backup/excludes.txt
   [ -r "$_ex" ] || _ex=$HOME/dotfiles/restic/.config/backup/excludes.txt
   EXCL_FILE=$_ex
   [ -r "$_ex" ] || return 1
+  _pex=${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/private/bak-excludes.txt
   NEG_EXPR='' POS_EXPR=''
   while IFS= read -r _l; do
     case $_l in ''|'#'*) continue ;; esac
@@ -54,7 +57,9 @@ build_excludes() {
       */*) POS_EXPR="$POS_EXPR${POS_EXPR:+ -o }-path */${_l#/}" ;;
       *) POS_EXPR="$POS_EXPR${POS_EXPR:+ -o }-name $_l" ;;
     esac
-  done <"$_ex"
+  done <<EOF
+$(cat "$_ex"; [ ! -r "$_pex" ] || cat "$_pex")
+EOF
   # virtualenvs are dependency dirs too (.venv, .venv-workers, venv ...): regenerable, never the same bytes on a clone
   POS_EXPR="$POS_EXPR${POS_EXPR:+ -o }-name .venv* -o -name venv"
   return 0
@@ -109,7 +114,7 @@ sec_c() {
       [ -d "$HOME/$_r" ] && find "$HOME/$_r" -maxdepth 7 \( -name node_modules -o -name .git \) -prune -o -type f -name '.env*' -print 2>/dev/null
     done | while IFS= read -r _f; do emit c "env:${_f#"$HOME"/}" present; done
     [ -f "$HOME/.env" ] && emit c "env:.env" present
-    for _p in ".tokens:tokens" ".ssh:ssh" ".cloudflared:cloudflared"; do
+    for _p in ".tokens:tokens" ".ssh:ssh" ".cloudflared:cloudflared" ".config/dotfiles/private:private"; do
       _dir=$HOME/${_p%%:*}; _pre=${_p##*:}
       if [ -d "$_dir" ]; then ls -A "$_dir" 2>/dev/null | while IFS= read -r _n; do emit c "$_pre:$_n" present; done
       fi

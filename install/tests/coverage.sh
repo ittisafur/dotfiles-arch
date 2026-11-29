@@ -172,7 +172,7 @@ PGPW=pg-secret-9f3a; MYPW=my-secret-71bc
 # The fake HOME is a SHORT path (/tmp/<name>) with the state under it, like a real /home/<user>: `bak adopt` finds the old home through
 # the marker at <home>/.local/state/bak/staging/meta/home, which it only trusts at that exact depth.
 HR=$(mktemp -d /tmp/bakcov-home.XXXXXX); trap 'rm -rf "$T" "$HR"' EXIT INT TERM
-export HOME=$HR XDG_STATE_HOME=$HR/.local/state BAK_STATE_DIR=$HR/.local/state/bak BAK_LOCAL_REPO=$T/repo BAK_TOKENS_DIR=$T/tokens BAK_ENV_FILE=/dev/null
+export HOME=$HR XDG_CONFIG_HOME=$HR/.config XDG_STATE_HOME=$HR/.local/state BAK_STATE_DIR=$HR/.local/state/bak BAK_LOCAL_REPO=$T/repo BAK_TOKENS_DIR=$T/tokens BAK_ENV_FILE=/dev/null
 export RESTIC_PASSWORD=test RESTIC_CACHE_DIR=$T/cache BAK_DOWNLOADS_INCLUDE=$ROOT/restic/.config/backup/downloads.include BAK_DOWNLOADS_MAX_FILE_MB=100
 export BAK_EXCLUDES=$ROOT/restic/.config/backup/excludes.txt BAK_HINDSIGHT_CONTAINER=bak-test-none BAK_MEM0_SSH=none BAK_BROWSE=0 BAK_HOST=covhost
 export BAK_WORKS_ROOTS=$HOME/Works BAK_WORKS_GIT_EXCLUDE=0 BAK_ADOPT_FG_DELAY=0 DOTFILES_ROOT=$ROOT
@@ -250,11 +250,18 @@ for f in .codex/auth.json .codex/auth.lock .codex/sessions/2026/oauth-token.json
 done
 for f in .codex/sessions/2026/s1.jsonl .hermes/sessions/x.jsonl .hermes/config.yaml .claude/settings.json .claude/hooks/ok.sh .claude/projects/-home-u-auth-service/s.jsonl .cursor/plans/p.md; do has "/$f\$" "$T/learn2.ls" || bad "normal agent file $f lost to an exclude"; done
 ok 'credential excludes: ~/.codex/auth.json, ~/.hermes/.env, ~/.claude/.credentials.json and any *auth*/*token*/*credential* under the agent homes are not in the snapshot'
-# the excludes must not eat project code in the other sets
+# the excludes must not eat project code in the other sets; the private overlay's patterns apply after the tracked ones
+mkdir -p "$H/Works/app/vendor-drop/custom" "$XDG_CONFIG_HOME/dotfiles/private"
+printf 'x\n' >"$H/Works/app/vendor-drop/bundled.js"; printf 'x\n' >"$H/Works/app/vendor-drop/custom/c.php"
+printf '%s\n' '# test overlay' '**/app/vendor-drop/*' '!**/app/vendor-drop/custom' >"$XDG_CONFIG_HOME/dotfiles/private/bak-excludes.txt"
 BAK_WORKS_GIT_EXCLUDE=0 "$BAK" run works >"$T/works.out" 2>&1 || { cat "$T/works.out" >&2; bad 'works run'; }
+rm -f "$XDG_CONFIG_HOME/dotfiles/private/bak-excludes.txt"
 snap_ls works >"$T/works.ls"
 for f in src/auth/login.ts design/tokens.css credentials-helper.py notes.md; do has "/Works/app/$f\$" "$T/works.ls" || bad "works snapshot lost $f (credential excludes must be scoped to the agent homes)"; done
 ok 'credential excludes do not drop auth/token/credential source files from the works set'
+if ! has '/Works/app/vendor-drop/bundled.js$' "$T/works.ls" && has '/Works/app/vendor-drop/custom/c.php$' "$T/works.ls"; then
+  ok 'private overlay bak-excludes.txt: its pattern excludes and its negation re-includes'
+else bad 'private overlay bak-excludes.txt not applied (or its negation lost)'; fi
 # staged SQLite + skills manifest
 has '/staging/agent-sqlite/.hermes/state.db$' "$T/learn1.ls" || bad 'consistent staged copy of hermes state.db is in the snapshot'
 has "$H/.hermes/state.db\$" "$T/learn1.ls" && bad 'the raw live state.db is also backed up (torn copy risk)'

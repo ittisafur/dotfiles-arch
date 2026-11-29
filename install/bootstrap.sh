@@ -20,7 +20,7 @@
 #                                               /dev/tty prompt (age batchpass plugin, else a python3 pty); 3 tries and the
 #                                               60 s deadline logic unchanged. Unset: normal prompt.
 #
-# Manual by nature afterwards: gcloud auth login (x3), bw login / op signin,
+# Manual by nature afterwards: gcloud auth login (once per account), bw login / op signin,
 # one re-login for the docker group.
 
 set -eu
@@ -354,4 +354,4 @@ if skip run; then log "skip: run"; else
   ./install/test.sh || warn "test.sh reported failures"
 fi
 
-log "stage 0 done. Manual: gcloud auth login (x3), bw login / op signin, re-login for docker group."
+log "stage 0 done. Manual: gcloud auth login (once per account), bw login / op signin, re-login for docker group."

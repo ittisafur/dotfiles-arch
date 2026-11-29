@@ -28,7 +28,7 @@ curl -fsSL https://boot.ittisafur.com | TIER=all sh   # one-click, all foregroun
 
 - Tier 2 logs to `~/.local/state/dotfiles/tier2-<ts>.log`, keeps `~/.local/state/dotfiles/tier2.status`
   (`state=running|done|failed`, plus `project_deps_failed=<list>`), runs the full `install/test.sh` at the end and sends a `notify-send` with the
-  result and the re-login checklist: `gcloud auth login` (x3), `aws sso login`, `vercel login`, `railway login`,
+  result and the re-login checklist: `gcloud auth login` (once per account), `aws sso login`, `vercel login`, `railway login`,
   `firebase login`, `docker login`, `sudo tailscale up`, `bw login`, log out/in once (docker group).
   Follow it with `tail -f` on the log or `journalctl --user -u dotfiles-tier2-<ts>`.
 - The temporary passwordless-sudo rule (FORCE=1) is handed over to the tier-2 unit and removed when it ends
@@ -70,11 +70,11 @@ FORCE_DB_RESET=1 …   # wipe Postgres/MySQL volumes (destructive)
 curl -fsSL https://boot.ittisafur.com | sh
 ```
 
-Asks for the sudo password, then an authenticator code (6-digit TOTP; env `BOOT_OTP`, 3 tries, locked for an hour after 10 wrong codes), then the secrets-bundle passphrase, restores `~/.tokens`, `~/.env` and the SSH key,
-clones this private repo with the GitHub token from the bundle, then runs `FORCE=1 ./install/main.sh` and `./install/test.sh`.
+Asks for the sudo password, then an authenticator code (6-digit TOTP; env `BOOT_OTP`, 3 tries, locked for an hour after 10 wrong codes), then the secrets-bundle passphrase, restores `~/.tokens`, `~/.env`, the SSH keys and the private overlay (`~/.config/dotfiles/private`, see below),
+clones this repo with the GitHub token from the bundle, then runs `FORCE=1 ./install/main.sh` and `./install/test.sh`.
 Publish from a trusted machine with `secrets-export` (age-encrypted, passphrase only protects it; convention: the passphrase is the value in `~/.tokens/.vm`, used unattended via `--passphrase-file`; `secrets-export --check` reports a stale bundle; `BOOT_PASSPHRASE_FILE` lets rig runs import unattended; use 6+ random words).
 `bootstrap.sh` itself is served from R2 (not git): after editing and committing it, run `boot-publish` (checks, uploads, re-downloads and compares sha256); `boot-publish --check` tells whether the served copy is stale.
-Worker source: `~/Works/LevantarLabs/boot`.
+Worker source: [github.com/ittisafur/boot](https://github.com/ittisafur/boot), cloned to `~/Works/LevantarLabs/boot` by `repos`.
 Run `boot-otp-setup` once yourself (QR for the authenticator, seed to your password manager, stores `TOTP_SECRET` in the worker); on trusted machines `~/.tokens/.boot` is sent as a bearer instead of a code, which is also the recovery if the phone is lost. It also makes 10 single-use backup phrases (type one instead of the code at the prompt; refresh with `boot-otp-setup --codes-only`).
 
 With `FORCE=1` (or `SUDO_NOPASSWD=1`) `main.sh` installs a **temporary** passwordless-sudo rule for the run and removes it on exit
@@ -138,11 +138,11 @@ Module `virt` sets up libvirt/qemu on the host.
 |-----------|--------------|
 | `deps` | Install `stow` |
 | `dirs` | Create `~/Works`, `~/Projects`, `~/.env` (+ DB defaults), `~/.tokens`, … |
-| `dotfiles` | Stow `bin bash lazyvim mise tmux omarchy hyprland gcp-scripts mpv` (an existing real `~/.config/mpv/mpv.conf` is backed up first) |
+| `dotfiles` | Stow `bin bash lazyvim mise tmux omarchy hyprland gcp-scripts mpv git-hooks` (an existing real `~/.config/mpv/mpv.conf` is backed up first) |
 | `git` | Stow `git` (`~/.config/git/dotfiles.gitconfig`: identity, pull/push defaults) and `[include]` it from `~/.config/git/config` (Omarchy's file stays); `gh auth setup-git` when gh is logged in; installs git-lfs and its user filter in tier 1 (the stowed global hooks need it for every push) |
 | `mise-core` | `mise install node pnpm python uv go` only (`MISE_CORE_TOOLS`); the rest comes with `devtools` |
 | `docker` | Docker + compose/buildx, `docker.service`, docker group (FORCE=1); `devtools` repeats it idempotently |
-| `repos` / `repos-extra` | Clone missing repos from `install/repos.tsv` (columns: path, URL, class). `repos` (tier 1) = `work` + `own`, work first; `repos-extra` (tier 2) = `fork` + `ref` (third-party). `REPOS_CLASSES` overrides |
+| `repos` / `repos-extra` | Clone missing repos from `install/repos.tsv` plus the private overlay's `repos.tsv` rows (columns: path, URL, class). `repos` (tier 1) = `work` + `own`; `repos-extra` (tier 2) = `fork` + `ref` (third-party). `REPOS_CLASSES` overrides; `REPOS_FILE` replaces the whole list |
 | `restore-work` | With `BACKUP_ADOPT=1` (bootstrap.sh): `bak adopt learnings`, then `bak adopt works` in the foreground (`.env` files, non-git work dirs, unpushed git state; clones fully pushed repos itself). Runs before `repos` (which then skips every dir that already has `.git`). Third-party clones (repos.tsv `fork`/`ref`, `Works/OSS/*`) are deferred with `BAK_ADOPT_GIT_DEFER` (override it to change the globs). Any failure fails the module. `RESTORE_WORKS_BACKGROUND=1` backgrounds works |
 | `adopt-git` | Tier 2: `bak adopt-git` clones the repos `restore-work` deferred (idempotent) |
 | `restore-rest` | With `BACKUP_ADOPT=1`: `bak adopt browsers`, `media`, `downloads`, `home`, and `databases` in the background; staged DB dumps are loaded when containers are up |
@@ -159,7 +159,7 @@ Module `virt` sets up libvirt/qemu on the host.
 | `devtools` | Docker, OpenJDK, Rust, Go, lazygit, lazydocker, **foot**, wget, **minikube**; plus git-lfs, clang, llvm, just, speedtest-cli, a one-line warning when gke-gcloud-auth-plugin is missing (no longer on the AUR; copy the binary from a machine that has it), uv tools browser-use and git-filter-repo, `sshd.service` enabled key-only (drop-in `10-dotfiles-hardening.conf`: no passwords, no root login, written before enabling; `DEVTOOLS_SSHD=0` skips) |
 | `jupyter` | Shared molten-venv (pynvim/jupytext/jupyterlab) + `~/.local/bin/jupyter` (+ `pip` shim for Lazy builds) |
 | `nvim` | Headless `Lazy! sync` + Mason `ensure_installed` so the first GUI open is quiet |
-| `gcloud` | Named configs + aliases (`gcloud-personal` / `hrh` / `rnd` / `hrh-support`) |
+| `gcloud` | One named gcloud configuration per row of `install/gcloud-accounts.tsv` and the overlay's `gcloud-accounts.tsv`; prints one `gcloud auth login` per account |
 | `bash` | Personal bash layer in `~/.bashrc` |
 | `bengali` | OpenBangla + fcitx5; `im-toggle` / `SUPER+SHIFT+I` |
 | `hindsight` | Hindsight agent memory: `hindsight-capture` SessionEnd hook + MCP (stack from the mem repo, data via `bak`) |
@@ -187,8 +187,8 @@ Force Hermes as Omarchy default only with `HERMES_DEFAULT=1`.
 minikube start --driver=docker   # alias: mk
 kubectl get nodes
 
-# GKE (HRH) after: gcloud auth login ittisafur@1234homereadinghelper.org
-gcloud-hrh
+# GKE: a gcloud-accounts.tsv row with a cluster column fetches kubectl credentials on switch
+gcloud-use <config>              # or the alias gcloud-<config>
 kubectl get pods -A
 ```
 
@@ -198,16 +198,42 @@ Shared venv: `~/.local/share/nvim/molten-venv`. Open `.ipynb` → `,jj` → `,jr
 
 ## gcloud accounts
 
-| Alias | Config | Account | Project |
-|-------|--------|---------|---------|
-| `gcloud-personal` | `personal` | `ittisafur@gmail.com` | `ittisafurdotcom` |
-| `gcloud-hrh` | `hrh` | `ittisafur@1234homereadinghelper.org` | `focal-slice-442417-n1` |
-| `gcloud-rnd` | `gcloud-rnd` | `support@1234homereadinghelper.org` | `research-n-develop504720-f5` |
-| `gcloud-hrh-support` | `gcloud-hrh-support` | `support@1234homereadinghelper.org` | `letters-app-445622` |
+Configurations are table rows, not scripts: `install/gcloud-accounts.tsv` (tracked: the personal account) and the private
+overlay's `gcloud-accounts.tsv` (work/client accounts). Columns, tab-separated, `-` for empty:
 
-One-time auth: `gcloud auth login <email>` for each of the three accounts (support covers rnd + hrh-support).
+| config | account | project | region | zone | cluster | options |
+|--------|---------|---------|--------|------|---------|---------|
+| `personal` | `ittisafur@gmail.com` | `ittisafurdotcom` | `-` | `-` | `-` | `-` |
+| `client-staging` (overlay) | `you@client.example` | `<project-id>` | `-` | `us-central1-a` | `<cluster-name>` | `-` |
 
-**Laptop hang fix:** bootstrap sets `core/check_gce_metadata=false` and bash rc exports `CLOUDSDK_CORE_CHECK_GCE_METADATA=false` so gcloud does not stall ~2 minutes on `metadata.google.internal` DNS. `gcloud-hrh` keeps auth stderr visible and runs `gcloud auth login` when the token probe fails. See `.notes/knowledge-base/gcloud-gce-metadata-hang.md`.
+The `gcloud` module creates every configuration. `gcloud-use NAME` (`gcp-scripts/.local/bin/gcp/gcloud-use.sh`, sourced) or
+the generated alias `gcloud-<NAME>` activates it and re-applies project/region/zone. With a `cluster` column it probes the access
+token, runs `gcloud auth login <account>` when the probe fails, then fetches kubectl credentials. With the `adc` option it sets
+the ADC quota project and exports `GOOGLE_CLOUD_PROJECT`. One-time auth: `gcloud auth login <email>` per distinct account
+(the module prints the list).
+
+**Laptop hang fix:** bootstrap sets `core/check_gce_metadata=false`, and the bash rc and `gcloud-use.sh` export
+`CLOUDSDK_CORE_CHECK_GCE_METADATA=false`, so gcloud does not stall for about 2 minutes on `metadata.google.internal` DNS.
+`gcloud-use` keeps the auth probe's stderr visible, so reauth prompts are not hidden.
+
+## Private overlay (`~/.config/dotfiles/private`, never in git)
+
+Client-specific data lives outside the repo in `${XDG_CONFIG_HOME:-~/.config}/dotfiles/private/` (dir 700, files 600).
+Tracked code reads each file when it exists and silently skips it otherwise; the formats, with placeholder values, are in
+[`private.example/`](../private.example/).
+
+| File | Read by | Content |
+|------|---------|---------|
+| `repos.tsv` | `92-repos.sh`, `test.sh` | extra manifest rows (client repos), appended to `install/repos.tsv` |
+| `gcloud-accounts.tsv` | `67-gcloud.sh`, `gcloud-use.sh`, bash `aliases.sh` | work/client gcloud configurations |
+| `aliases.sh` | bash `rc` (after the tracked aliases), legacy zsh `gcp.zsh` | client project shortcuts |
+| `bak-excludes.txt` | `bak` (after `excludes.txt`, every set but browsers), `vm/clone-parity.sh` | restic exclude patterns for client checkouts |
+| `bin/` | nobody (run by path) | client-only scripts that should not be published |
+
+`secrets-export` bundles the whole directory and `secrets-import` / `bootstrap.sh` restore it (dirs 700, files without
+group/other bits, executables kept), so a new machine gets it with the rest of the secrets. `install/wsl/push-tokens.sh` copies it
+to WSL with `~/.tokens`. After editing the overlay, run `secrets-export` again (`secrets-export --check` and `bak status` report
+the bundle as stale until you do).
 
 ## Local DB (CLI + Beekeeper)
 
@@ -240,7 +266,8 @@ After `agent update` / `cursor-agent update`, re-run: `cursor-agent-clipboard-pa
 
 1. Fill **`~/.env`** (`KEY=value`) — created/seeded by `dirs`, mode 600.
 2. Or use **`token-set <name>`** → `~/.tokens/.<name>`.
-3. Repo only has [`.env.example`](../.env.example).
+3. Client names, accounts and project IDs go in the private overlay (above).
+4. Repo only has [`.env.example`](../.env.example) and [`private.example/`](../private.example/).
 
 Cloudflare API tokens (not WARP):
 

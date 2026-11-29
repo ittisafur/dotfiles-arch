@@ -72,6 +72,9 @@ fi
 [ -r "$HOME/.config/bash/functions.sh" ] && . "$HOME/.config/bash/functions.sh"
 # shellcheck disable=SC1090
 [ -r "$HOME/.config/bash/tmux-dev.sh" ] && . "$HOME/.config/bash/tmux-dev.sh"
+# Private overlay (machine-local, never in the repo; restored by secrets-import): client project shortcuts etc.
+# shellcheck disable=SC1091
+[ -r "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/private/aliases.sh" ] && . "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/private/aliases.sh"
 
 export EDITOR="${EDITOR:-nvim}"
 export VISUAL="${VISUAL:-nvim}"

@@ -48,6 +48,13 @@ ensure_dir() {
   mkdir -p "$1"
 }
 
+# The private overlay: machine-local, untracked additions (client repos, gcloud accounts, aliases, exclude
+# patterns) that tracked code reads when present and skips when absent. Restored by secrets-import / bootstrap.sh
+# from the secrets bundle; formats in private.example/ at the repo root.
+private_dir() {
+  printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/private"
+}
+
 # SKIP="a b": never run these modules. ONLY="a b": run nothing else (SKIP still wins).
 should_skip() {
   _name=$1

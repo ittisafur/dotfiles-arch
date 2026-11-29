@@ -1,0 +1,7 @@
+# Private overlay: work/client gcloud configurations. Copy to ${XDG_CONFIG_HOME:-~/.config}/dotfiles/private/gcloud-accounts.tsv.
+# Same columns as install/gcloud-accounts.tsv, tab-separated, '-' = empty column:
+#   config account project region zone cluster options    (options: adc = set the ADC quota project on switch)
+# install/67-gcloud.sh creates each configuration and lists one login per account; gcloud-use.sh switches to it
+# (alias gcloud-<config>; with a cluster it also probes auth and fetches kubectl credentials).
+client-staging	you@client.example	<project-id>	-	us-central1-a	<cluster-name>	-
+client-research	support@client.example	<project-id>	us-central1	-	-	adc

@@ -15,6 +15,7 @@ command -v git >/dev/null 2>&1 || { printf 'skip- git not installed\n'; exit 0; 
 REAL_RESTIC=$(command -v restic)
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/bak-restore.XXXXXX"); trap 'rm -rf "$T"' EXIT INT TERM
+unset XDG_CONFIG_HOME   # fake HOMEs only: never the real private overlay (bak reads its bak-excludes.txt)
 
 # --- stubs first in PATH; the rest of PATH is the system only (never the real ~/.local/bin) ---
 STUB=$T/stub; mkdir -p "$STUB"

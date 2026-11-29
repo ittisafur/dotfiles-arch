@@ -133,7 +133,7 @@ _pd_run() {
 _pd_project() {
   _d=$1
   _n=${_d#"$HOME"/}
-  # Project-local mise tools (e.g. HRH .mise.toml pins node); only reached for our own repos.
+  # Project-local mise tools (e.g. a work repo's .mise.toml pins node); only reached for our own repos.
   for _mt in .mise.toml mise.toml .tool-versions; do
     if [ -f "$_d/$_mt" ] && command -v mise >/dev/null 2>&1; then
       _lf=$(_pd_log "$_d")

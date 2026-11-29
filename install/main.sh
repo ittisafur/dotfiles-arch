@@ -36,7 +36,7 @@ TIER2_MODULES="hypr bar apps trackers tailscale remote-wsl passwords devtools ju
 # Critical modules abort the run when they fail.
 CRITICAL="deps dirs dotfiles"
 # Things no installer can do for you; printed at the end of tier 1 and in the tier-2 notification.
-MANUAL_LOGINS="gcloud auth login (x3: see install/README.md) | aws sso login | vercel login | railway login | firebase login | docker login | sudo tailscale up | bw login | log out/in once (docker group; safe for tier 2 while linger is on: loginctl enable-linger ${USER:-$(id -un)})"
+MANUAL_LOGINS="gcloud auth login (once per account: see install/README.md) | aws sso login | vercel login | railway login | firebase login | docker login | sudo tailscale up | bw login | log out/in once (docker group; safe for tier 2 while linger is on: loginctl enable-linger ${USER:-$(id -un)})"
 # Environment handed to the tier-2 unit (systemd-run does not inherit the caller's environment).
 TIER2_ENV="FORCE SKIP ONLY BAK_ADOPT_GIT_DEFER RESTORE_WORKS_BACKGROUND SUDO_NOPASSWD HERMES_DEFAULT BACKUP_NO_SYSTEMD BACKUP_PUSH_IN_VM FIRST_BACKUP_IN_VM FIRST_BACKUP_TIMEOUT FIRST_BACKUP_TAGS BAK_STATE_DIR FORCE_DB_RESET REPOS_FILE REPOS_CLASSES TAILSCALE_AUTHKEY BOOT_REPO BOOT_AGENT_PREFIX BOOT_AGENT_NO_PKG PROJECT_DEPS_ROOTS PROJECT_DEPS_TIMEOUT PROJECT_DEPS_DEPTH PROJECT_DEPS_ALL REMOTE_WSL_HOST REMOTE_WSL_USER WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP LANG"
 

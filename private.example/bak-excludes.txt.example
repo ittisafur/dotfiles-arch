@@ -1,0 +1,7 @@
+# Private overlay: exclude patterns for client checkouts. Copy to ${XDG_CONFIG_HOME:-~/.config}/dotfiles/private/bak-excludes.txt.
+# restic syntax, like restic/.config/backup/excludes.txt. bak passes this file after the tracked one for every set except
+# browsers (the last matching pattern wins, so a ! here can re-include what a tracked pattern excluded), and
+# install/vm/clone-parity.sh mirrors it.
+**/client.example/exports/*.tar.gz
+**/app-backend/vendor-drop/*
+!**/app-backend/vendor-drop/custom-plugin

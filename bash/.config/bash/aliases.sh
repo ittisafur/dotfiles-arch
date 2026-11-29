@@ -58,28 +58,19 @@ alias bashrc='${EDITOR:-nvim} "$HOME/.config/bash/rc"'
 alias ghosttyrc='${EDITOR:-nvim} ~/.config/ghostty/config'
 
 # --- Project shortcuts (local Works tree) ---
+# Client project shortcuts live in the private overlay's aliases.sh (sourced by rc after this file).
 alias DFS='cd "$HOME/dotfiles"'
 alias KWorks='cd "$HOME/Works"'
-alias NextGen='cd "$HOME/Works/NextGen"'
 alias Works='cd "$HOME/Works"'
-alias HRH='cd "$HOME/Works/HRH"'
-alias Kanarys='cd "$HOME/Works/Kanarys"'
 alias AI_Test='cd "$HOME/Works/AI_Test"'
 alias Transcend='cd /run/media/undefined/Transcend'
 alias ittisafurcom='cd "$HOME/Works/website"'
-
-# Home Reading Helper (actual clone paths on this machine)
-alias HRHBE='cd "$HOME/Works/HRH/home-reading-helper-backend"'
-alias HRHFE='cd "$HOME/Works/HRH/home-reading-helper-frontend"'
-alias HRHBERW='cd "$HOME/Works/NextGen/home-reading-helper/railway/home-reading-helper-backend"'
-alias HRHFERW='cd "$HOME/Works/NextGen/home-reading-helper/railway/home-reading-helper-frontend"'
 
 # Real dir is LevantarLabs; keep LevanterLabs as a spelling alias
 alias LevantarLabs='cd "$HOME/Works/LevantarLabs"'
 alias LevanterLabs='cd "$HOME/Works/LevantarLabs"'
 alias PersonalWebsite='cd "$HOME/Works/LevantarLabs/website/version_two/website"'
 alias Learning='cd "$HOME/Works/LevantarLabs/Learning"'
-alias Forgenship='cd "$HOME/Works/ForgenShip"'
 alias writeups='cd "$HOME/writeups/my-writeups"'
 alias aws-terra='cd "$HOME/Works/Terraform/aws-terra"'
 
@@ -98,12 +89,6 @@ alias Flutter='cd "/run/media/undefined/Works/Codes and Projects/Flutter/"'
 alias Laravel='cd "/run/media/undefined/Works/Codes and Projects/Laravel"'
 alias Shopify='cd "/run/media/undefined/Works/Codes and Projects/Shopify/"'
 alias Wordpress='cd "/run/media/undefined/Works/Codes and Projects/Wordpress"'
-alias Raush='cd "/run/media/undefined/Works/Clients/Raush/"'
-alias Protoconn='cd "/run/media/undefined/Works/Clients/Protoconn/webapp/"'
-alias Chriss='cd "/run/media/undefined/Works/Clients/chriss/banana-club/"'
-alias Lasogette='cd "/run/media/undefined/Works/Clients/Bloopy/dama/lasogette/"'
-alias Neudevinc='cd "/run/media/undefined/Works/Clients/Neudevinc/"'
-alias Recast='cd "/run/media/undefined/Works/Clients/Recast/Recast/"'
 alias NodeJonas='cd "/run/media/undefined/Works/Codes and Projects/Javascript/Node/jonas"'
 alias React='cd "/run/media/undefined/Works/Codes and Projects/Javascript/React"'
 alias Next='cd "/run/media/undefined/Works/Codes and Projects/Javascript/React/Next"'
@@ -116,11 +101,16 @@ alias SupaShip='cd "/run/media/undefined/Works/Codes and Projects/Javascript/Rea
 
 alias Ytp='pipe-viewer -n --no-video --player=mpvt'
 
-# gcloud configs (scripts from stowed gcp-scripts → ~/.local/bin/gcp)
-alias gcloud-hrh-support='source ~/.local/bin/gcp/gcloud-hrh-support.sh'
-alias gcloud-hrh='source ~/.local/bin/gcp/gcloud-hrh.sh'
-alias gcloud-rnd='source ~/.local/bin/gcp/gcloud-rnd.sh'
-alias gcloud-personal='source ~/.local/bin/gcp/gcloud-personal.sh'
+# gcloud configs (stowed gcp-scripts -> ~/.local/bin/gcp): `gcloud-use NAME`, plus one alias gcloud-<NAME> per row of
+# install/gcloud-accounts.tsv and of the private overlay's gcloud-accounts.tsv (a NAME starting with gcloud- keeps it once).
+alias gcloud-use='source ~/.local/bin/gcp/gcloud-use.sh'
+while IFS=$'\t' read -r _gc_name _gc_rest; do
+  case "$_gc_name" in ''|'#'*|*[!A-Za-z0-9_-]*) continue ;; esac
+  # shellcheck disable=SC2139  # expanded now on purpose: one alias per configuration
+  alias "gcloud-${_gc_name#gcloud-}=source ~/.local/bin/gcp/gcloud-use.sh $_gc_name"
+done < <(cat "${DOTFILES_DIR:-$HOME/dotfiles}/install/gcloud-accounts.tsv" \
+             "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/private/gcloud-accounts.tsv" 2>/dev/null)
+unset _gc_name _gc_rest
 
 # Weather / IM (Omarchy helpers — skip when missing)
 if command -v weather-unit-toggle >/dev/null 2>&1; then

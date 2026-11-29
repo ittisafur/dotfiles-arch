@@ -10,6 +10,7 @@ ok() { printf 'ok  - %s\n' "$*"; }
 bad() { printf 'FAIL- %s\n' "$*" >&2; fail=1; }
 skip() { printf 'skip- %s\n' "$*"; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/vmrig.XXXXXX"); trap 'rm -rf "$T"' EXIT INT TERM
+unset XDG_CONFIG_HOME   # fake HOMEs only: never the real private overlay (clone-parity reads its bak-excludes.txt)
 TAB=$(printf '\t')
 
 # ---- 1. syntax of every script in install/vm ---------------------------------------------------------------------

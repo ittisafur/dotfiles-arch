@@ -1,12 +1,11 @@
 # path (relative to $HOME)	clone URL	class. Used by install/92-repos.sh. Repos with no remote are not listed (see: bak status).
 # class: work = office/client repos (tier 1, cloned first) · own = personal repos (tier 1)
 #        fork = personal fork of a big third-party repo (tier 2) · ref = third-party reference/course clones (tier 2)
-# Missing class = own. Non-git work dirs (e.g. Works/HRH/cf-apps/hrh-internals) come back via `bak adopt works`.
-Works/HRH/home-reading-helper-frontend	https://github.com/bennieking05/home-reading-helper-frontend.git	work
-Works/HRH/home-reading-helper-backend	https://github.com/1234-Home-Reading-Helper/home-reading-helper-backend.git	work
+# Missing class = own. Non-git work dirs come back via `bak adopt works`. Client repos live in the private overlay's
+# repos.tsv (same format, appended by install/92-repos.sh; see private.example/repos.tsv.example).
 Works/LevantarLabs/neocortex	https://github.com/levantarlabs/neocortex.git	work
-Works/LevantarLabs/boot	https://github.com/ittisafur/boot.git	own
 Works/LevantarLabs/mem	https://github.com/levantarlabs/mem.git	work
+Works/LevantarLabs/boot	https://github.com/ittisafur/boot.git	own
 Works/website	https://github.com/ittisafur/website.git	own
 Projects/agent-skills	https://github.com/ittisafur/agent-skills.git	own
 Works/OSS/hermes-agent	https://github.com/ittisafur/hermes-agent.git	fork

@@ -79,11 +79,15 @@ if [ -n "$_git_home" ] && [ "$_git_home" != "$_git_want" ]; then
   warn "~/.gitconfig overrides user.email ($_git_home) over ~/.config/git (dotfiles: $_git_want)"
 fi
 _tab=$(printf '\t')
-while IFS="$_tab" read -r _rp _ru _rc _rr; do
-  case "$_rp" in ''|'#'*) continue ;; esac
-  case "${_rc:-own}" in work|own) ;; *) continue ;; esac
-  if [ -d "$HOME/$_rp/.git" ]; then ok "repo $_rp"; else bad "repo not cloned: $_rp (module repos)"; fi
-done <"$DOTFILES_ROOT/install/repos.tsv"
+# tracked manifest + the private overlay's rows (client repos), as install/92-repos.sh reads them
+for _rf in "$DOTFILES_ROOT/install/repos.tsv" "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/private/repos.tsv"; do
+  [ -r "$_rf" ] || continue
+  while IFS="$_tab" read -r _rp _ru _rc _rr; do
+    case "$_rp" in ''|'#'*) continue ;; esac
+    case "${_rc:-own}" in work|own) ;; *) continue ;; esac
+    if [ -d "$HOME/$_rp/.git" ]; then ok "repo $_rp"; else bad "repo not cloned: $_rp (module repos)"; fi
+  done <"$_rf"
+done
 for _t in node pnpm python uv go; do
   if command -v "$_t" >/dev/null 2>&1 || mise which "$_t" >/dev/null 2>&1; then ok "tool $_t"; else bad "tool missing: $_t (module mise-core)"; fi
 done
@@ -487,10 +491,21 @@ if grep -Fq 'GDK_SCALE' "$HOME/.config/hypr/monitors.lua" 2>/dev/null; then
 else
   bad "monitors.lua missing GDK_SCALE override"
 fi
-if grep -Fq 'alias HRHBE=' "$HOME/.config/bash/aliases.sh" 2>/dev/null; then
-  ok "alias HRHBE present"
+if grep -Fq 'dotfiles/private/aliases.sh' "$HOME/.config/bash/rc" 2>/dev/null; then
+  ok "bash rc sources the private overlay's aliases.sh"
 else
-  bad "alias HRHBE missing"
+  bad "bash rc does not source the private overlay's aliases.sh"
+fi
+# Private overlay (client repos/aliases/gcloud accounts): optional, but never readable by others when present.
+_pv="${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/private"
+if [ -d "$_pv" ] && [ ! -L "$_pv" ]; then
+  if [ "$(stat -c %a "$_pv")" = 700 ] && [ -z "$(find "$_pv" -perm /077 -print -quit 2>/dev/null)" ]; then
+    ok "private overlay present, owner-only (700, nothing group/other-accessible)"
+  else
+    bad "private overlay $_pv is accessible to group/other (chmod -R go= $_pv)"
+  fi
+else
+  warn "no private overlay ($_pv): client repos, aliases and gcloud accounts are not configured"
 fi
 if [ -r "$HOME/.local/share/blesh/ble.sh" ]; then
   ok "ble.sh autosuggest installed"
@@ -633,21 +648,21 @@ if [ -x "$DOTFILES_ROOT/devtools/db-smoke.sh" ]; then
 else
   bad "missing executable $DOTFILES_ROOT/devtools/db-smoke.sh"
 fi
-if [ -x "$HOME/.local/bin/gcp/gcloud-hrh.sh" ]; then
-  ok "gcp-scripts stowed (gcloud-hrh.sh)"
+if [ -x "$HOME/.local/bin/gcp/gcloud-use.sh" ]; then
+  ok "gcp-scripts stowed (gcloud-use.sh)"
 else
-  bad "missing ~/.local/bin/gcp/gcloud-hrh.sh (stow gcp-scripts)"
+  bad "missing ~/.local/bin/gcp/gcloud-use.sh (stow gcp-scripts)"
 fi
 if grep -Fq 'CLOUDSDK_CORE_CHECK_GCE_METADATA=false' "$HOME/.config/bash/rc" 2>/dev/null; then
   ok "bash rc disables gcloud GCE metadata probe"
 else
   bad "bash rc missing CLOUDSDK_CORE_CHECK_GCE_METADATA=false"
 fi
-if grep -Fq 'CLOUDSDK_CORE_CHECK_GCE_METADATA=false' "$HOME/.local/bin/gcp/gcloud-hrh.sh" 2>/dev/null \
-  && ! grep -Fq 'print-access-token >/dev/null 2>&1' "$HOME/.local/bin/gcp/gcloud-hrh.sh" 2>/dev/null; then
-  ok "gcloud-hrh.sh: metadata env + visible auth stderr"
+if grep -Fq 'CLOUDSDK_CORE_CHECK_GCE_METADATA=false' "$HOME/.local/bin/gcp/gcloud-use.sh" 2>/dev/null \
+  && ! grep -Fq 'print-access-token >/dev/null 2>&1' "$HOME/.local/bin/gcp/gcloud-use.sh" 2>/dev/null; then
+  ok "gcloud-use.sh: metadata env + visible auth stderr"
 else
-  bad "gcloud-hrh.sh missing metadata env or still hides auth stderr (2>&1)"
+  bad "gcloud-use.sh missing metadata env or still hides auth stderr (2>&1)"
 fi
 if grep -Fq 'check_gce_metadata false' "$DOTFILES_ROOT/install/67-gcloud.sh" 2>/dev/null; then
   ok "install/67-gcloud.sh sets check_gce_metadata false"

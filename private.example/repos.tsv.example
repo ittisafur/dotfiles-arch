@@ -1,0 +1,6 @@
+# Private overlay: extra rows for install/repos.tsv. Copy to ${XDG_CONFIG_HOME:-~/.config}/dotfiles/private/repos.tsv
+# (dir 700, file 600; never in git). Same tab-separated columns: path relative to $HOME, clone URL, class
+# (work|own|fork|ref). install/92-repos.sh appends these rows to the tracked manifest (REPOS_FILE replaces both);
+# install/test.sh checks that the work/own ones are cloned.
+Works/client.example/app-frontend	https://github.com/client-org.example/app-frontend.git	work
+Works/client.example/app-backend	https://github.com/client-org.example/app-backend.git	work

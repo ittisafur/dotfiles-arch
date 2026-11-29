@@ -1,0 +1,4 @@
+# Private overlay: shell shortcuts that name clients. Copy to ${XDG_CONFIG_HOME:-~/.config}/dotfiles/private/aliases.sh.
+# Sourced by bash/.config/bash/rc after the tracked aliases (and by the legacy zsh layer) when present.
+alias Client='cd "$HOME/Works/client.example"'
+alias ClientBE='cd "$HOME/Works/client.example/app-backend"'
