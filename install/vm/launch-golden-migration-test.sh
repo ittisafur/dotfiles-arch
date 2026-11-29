@@ -28,7 +28,7 @@ $C snapshot-revert "$VM" "${SNAPSHOT:-fresh}" --running
 
 IP=''
 for _ in $(seq 1 90); do
-  IP=$($C domifaddr "$VM" 2>/dev/null | awk '/ipv4/{sub("/.*","",$4);print $4;exit}' || true)
+  IP=$(sh "$HERE/vm-ip.sh" "$VM" || true)
   [ -n "$IP" ] && break
   sleep 3
 done

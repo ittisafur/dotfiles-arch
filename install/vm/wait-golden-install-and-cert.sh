@@ -35,7 +35,7 @@ guest_state() {
 
 IP=''
 for _ in $(seq 1 120); do
-  IP=$($C domifaddr "$VM" 2>/dev/null | awk '/ipv4/{sub("/.*","",$4);print $4;exit}' || true)
+  IP=$(sh "$HERE/vm-ip.sh" "$VM" || true)
   [ -n "$IP" ] && guest_ready true 2>/dev/null && break
   sleep 5
 done

@@ -4,7 +4,7 @@ set -eu
 HERE=$(CDPATH= cd -P -- "$(dirname "$0")" && pwd); ROOT=$(CDPATH= cd -P -- "$HERE/../.." && pwd)
 VM=${GOLDEN:-omarchy-golden}; C="virsh -c qemu:///system"; OUT=${1:-/tmp/dotfiles-vm3-out}; mkdir -p "$OUT"
 $C snapshot-revert "$VM" "${SNAPSHOT:-fresh}" --running
-IP=''; for _ in $(seq 1 60); do IP=$($C domifaddr "$VM" 2>/dev/null | awk '/ipv4/{sub("/.*","",$4);print $4;exit}'); [ -n "$IP" ] && break; sleep 3; done
+IP=''; for _ in $(seq 1 60); do IP=$(sh "$HERE/vm-ip.sh" "$VM"); [ -n "$IP" ] && break; sleep 3; done
 [ -n "$IP" ] || { echo "no VM ip" >&2; exit 3; }
 SSH="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=5 ${VM_USER:-$USER}@$IP"
 # a stale DHCP lease can answer domifaddr before the guest is up: wait until sshd really accepts the key

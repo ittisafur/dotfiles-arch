@@ -316,7 +316,7 @@ live() { # outdir
   _g=${PARITY_GUEST:-}
   if [ -z "$_g" ]; then
     _vm=${GOLDEN:-omarchy-golden}
-    _ip=$(virsh -c qemu:///system domifaddr "$_vm" 2>/dev/null | awk '/ipv4/{sub("/.*","",$4);print $4;exit}')
+    _ip=$(sh "$HERE/vm-ip.sh" "$_vm")
     [ -n "$_ip" ] || { echo "clone-parity: no guest (set PARITY_GUEST=user@ip or start $_vm)" >&2; exit 2; }
     _g=${VM_USER:-tester}@$_ip
   fi
