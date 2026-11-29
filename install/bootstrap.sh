@@ -4,9 +4,9 @@
 #   curl -fsSL https://boot.ittisafur.com | sh
 #
 # Asks for: the sudo password, an authenticator code, then the secrets-bundle passphrase (via /dev/tty,
-# so piping this script into sh is fine). Then: restores ~/.tokens, ~/.env and SSH
-# key, clones the private dotfiles repo using the GitHub token from the bundle
-# (never placed in a URL), runs FORCE=1 ./install/main.sh and ./install/test.sh.
+# so piping this script into sh is fine). Then: restores ~/.tokens, ~/.env, SSH keys and the
+# private overlay (~/.config/dotfiles/private), clones the dotfiles repo using the GitHub token
+# from the bundle (never placed in a URL), runs FORCE=1 ./install/main.sh and ./install/test.sh.
 #
 # Env overrides (mostly for tests):
 #   BOOT_URL=https://boot.ittisafur.com   where the secrets bundle lives
@@ -173,6 +173,7 @@ bundle_path_ok() { # $1 member name
     .tokens|.tokens/*|.env|.pgpass|.my.cnf|.cloudflared|.cloudflared/*) return 0 ;;
     .ssh|.ssh/config|.ssh/known_hosts|.ssh/authorized_keys|.ssh/google_compute_engine|.ssh/google_compute_engine.pub) return 0 ;;
     .ssh/id_*|.ssh/*.pem) return 0 ;;
+    .config/dotfiles/private|.config/dotfiles/private/*) return 0 ;;   # private overlay: any depth
   esac
   return 1
 }
@@ -287,9 +288,9 @@ import_secrets() {
     _n=${_n%/}
     bundle_path_ok "$_n" || die "refusing unexpected path in bundle: $_n"
   done <"$TMPD/names"
-  # Never extract through a symlink: a pre-existing ~/.tokens, ~/.ssh or ~/.cloudflared link (or a link at
-  # a member's own path) would redirect the writes, and the chmods below, to wherever it points.
-  for _d in .tokens .ssh .cloudflared; do
+  # Never extract through a symlink: a pre-existing ~/.tokens, ~/.ssh, ~/.cloudflared or overlay dir link (or a
+  # link at a member's own path) would redirect the writes, and the chmods below, to wherever it points.
+  for _d in .tokens .ssh .cloudflared .config/dotfiles .config/dotfiles/private; do
     [ ! -L "$HOME/$_d" ] || die "refusing to restore: ~/$_d is a symlink (nothing was extracted)"
   done
   while IFS= read -r _m; do
@@ -305,6 +306,9 @@ import_secrets() {
   for _d in .env .pgpass .my.cnf; do
     if [ -f "$HOME/$_d" ] && [ ! -L "$HOME/$_d" ]; then chmod 600 "$HOME/$_d"; fi
   done
+  # Private overlay: dirs 700, files lose every group/other bit (an executable in private/bin stays 700).
+  _pv="$HOME/.config/dotfiles/private"
+  if [ -d "$_pv" ] && [ ! -L "$_pv" ]; then find -P "$_pv" -type d -exec chmod 700 {} +; find -P "$_pv" -type f -exec chmod go= {} +; fi
   log "restored $(grep -vc '/$' "$TMPD/names") files (names not shown; values never printed)"
 }
 

@@ -82,7 +82,12 @@ ln -s "$HOME/.env" "$HOME/.ssh/id_link"
 ODD='.tokens/key 12 34'
 printf 'DUMMYSECRET-odd\n' >"$HOME/$ODD"
 printf 'DUMMYSECRET-hl\n' >"$HOME/.tokens/hl1"; ln "$HOME/.tokens/hl1" "$HOME/.tokens/hl2"
-WANT=".cloudflared/x.json .env .my.cnf .pgpass .ssh/authorized_keys .ssh/config .ssh/google_compute_engine .ssh/google_compute_engine.pub .ssh/id_x .ssh/id_x.pem .ssh/id_x.pub .ssh/known_hosts .tokens/.github"
+# the private overlay (any depth), deliberately too open on the exporting side: the importer must tighten it
+PV=.config/dotfiles/private
+mkdir -p "$HOME/$PV/bin"; chmod 755 "$HOME/$PV" "$HOME/$PV/bin"
+printf 'DUMMYSECRET-overlay\n' >"$HOME/$PV/repos.tsv"; chmod 644 "$HOME/$PV/repos.tsv"
+printf '#!/bin/sh\n# DUMMYSECRET-overlay-bin\n' >"$HOME/$PV/bin/x.sh"; chmod 755 "$HOME/$PV/bin/x.sh"
+WANT=".cloudflared/x.json $PV/bin/x.sh $PV/repos.tsv .env .my.cnf .pgpass .ssh/authorized_keys .ssh/config .ssh/google_compute_engine .ssh/google_compute_engine.pub .ssh/id_x .ssh/id_x.pem .ssh/id_x.pub .ssh/known_hosts .tokens/.github"
 WANT_ALL="$WANT .tokens/hl1 .tokens/hl2 $ODD"   # sorted as secrets-export lists them; $ODD has spaces, so never word-split this
 
 run() { "$@" >"$T/last.out" 2>&1; _rc=$?; cat "$T/last.out" >>"$T/all.out"; return $_rc; }
@@ -160,12 +165,13 @@ for who in bootstrap import; do
   src=$BOOT; [ "$who" = import ] && src=$IMP
   sed -n '/^bundle_path_ok()/,/^}/p' "$src" >"$T/ok.sh"
   acc=1
-  for n in $WANT .ssh .cloudflared .tokens .tokens/sub/deep .ssh/id_ed25519 .ssh/id_ed25519.pub .ssh/id_rsa; do
+  for n in $WANT .ssh .cloudflared .tokens .tokens/sub/deep .ssh/id_ed25519 .ssh/id_ed25519.pub .ssh/id_rsa $PV $PV/a/b/c; do
     sh -c '. "$1"; bundle_path_ok "$2"' _ "$T/ok.sh" "$n" || { acc=0; bad "$who allowlist rejects $n"; }
   done
   [ "$acc" -eq 1 ] && ok "$who allowlist accepts every path secrets-export can emit"
   rej=1
-  for n in .ssh/foo/bar ../x /etc/passwd .bashrc .ssh/agent/sock .cloudflared/a/b .tokens/../x .ssh/../x .ssh/authorized_keys2 .ssh/random .config/x ""; do
+  for n in .ssh/foo/bar ../x /etc/passwd .bashrc .ssh/agent/sock .cloudflared/a/b .tokens/../x .ssh/../x .ssh/authorized_keys2 .ssh/random .config/x \
+           .config/dotfiles .config/dotfiles/x .config/dotfiles/privatex $PV/../x $PV/a/../../x ""; do
     if sh -c '. "$1"; bundle_path_ok "$2"' _ "$T/ok.sh" "$n"; then rej=0; bad "$who allowlist accepts '$n'"; fi
   done
   [ "$rej" -eq 1 ] && ok "$who allowlist rejects nested, traversal, absolute and unlisted paths"
@@ -183,8 +189,12 @@ chk_restored() { # $1 home $2 label
   [ "$(stat -c %a "$1/.ssh/id_x")" = 600 ] && [ "$(stat -c %a "$1/.ssh/id_x.pub")" = 644 ] \
     && [ "$(stat -c %a "$1/.cloudflared")" = 700 ] && [ "$(stat -c %a "$1/.cloudflared/x.json")" = 600 ] \
     && [ "$(stat -c %a "$1/.ssh")" = 700 ] || { _bad=1; bad "$2: key/dir modes wrong"; }
-  [ "$_bad" -eq 0 ] && ok "$2: restored all files with 700/600 (.pub 644), authorized_keys 600"
+  [ "$(stat -c %a "$1/$PV")" = 700 ] && [ "$(stat -c %a "$1/$PV/bin")" = 700 ] && [ "$(stat -c %a "$1/$PV/repos.tsv")" = 600 ] \
+    && [ "$(stat -c %a "$1/$PV/bin/x.sh")" = 700 ] || { _bad=1; bad "$2: private overlay modes wrong"; }
+  [ "$_bad" -eq 0 ] && ok "$2: restored all files with 700/600 (.pub 644), authorized_keys 600, overlay 700/600 (+x kept)"
 }
+# a pre-existing, too open overlay dir (tar keeps existing dir modes): only the importer's chmod can tighten it
+for _ih in imp1 boot1; do mkdir -p "$T/$_ih/$PV/bin"; chmod 755 "$T/$_ih/$PV" "$T/$_ih/$PV/bin"; done
 if run_in "$T/imp1" env PATH="$PATH_SHIM" BOOT_PASSPHRASE_FILE="$T/pw" "$SH" "$IMP" --from "$T/b1.age"; then
   chk_restored "$T/imp1" "secrets-import"
 else bad "secrets-import with BOOT_PASSPHRASE_FILE failed: $(tail -n 2 "$T/last.out" | tr '\n' ' ')"; fi
@@ -239,7 +249,7 @@ else bad "hardlinked sources produced a link member (or the bundle lacks them)";
 
 # (h3) never extract through a symlink: a linked ~/.ssh or ~/.tokens, or a linked member path, is refused outright
 sym_case() { # $1 label  $2 pre-existing link path (relative to home)  $3 link target dir/file
-  _h=$T/sym-$1; mkdir -p "$_h" "$T/elsewhere-$1"
+  _h=$T/sym-$1; mkdir -p "$_h/$(dirname "$2")" "$T/elsewhere-$1"
   case "$1" in file-*) printf 'untouched\n' >"$T/elsewhere-$1/f"; ln -s "$T/elsewhere-$1/f" "$_h/$2" ;;
     *) chmod 755 "$T/elsewhere-$1"; ln -s "$T/elsewhere-$1" "$_h/$2" ;; esac
   for who in import boot; do
@@ -260,6 +270,8 @@ sym_case ssh .ssh x
 sym_case tokens .tokens x
 sym_case cf .cloudflared x
 sym_case file-env .env x
+sym_case overlay "$PV" x
+sym_case overlay-parent .config/dotfiles x
 
 # (i) the passphrase value is in no output, no stamp, and never reached age's argv or environment
 leak=0
