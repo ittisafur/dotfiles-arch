@@ -76,7 +76,7 @@ install/vm/test-a2z.sh [outdir]         # default /tmp/a2z-out; A2Z_DRY_RUN=1 pr
 ```
 
 Reverts `SNAPSHOT` (default `fresh-spice`) `--running`, sets the guest clock/timezone, copies **only** the bearer
-`~/.tokens/.boot` into the guest (mode 600 over ssh stdin), then runs the real `curl -fsSL https://boot.levantarlabs.com | sh`
+`~/.tokens/.boot` into the guest (mode 600 over ssh stdin), then runs the real `curl -fsSL https://boot.ittisafur.com | sh`
 through `ssh -tt` driven by `pty-feed.py`: it types the bundle passphrase at the age prompt (and the guest sudo password if
 sudo ever asks; the guest has NOPASSWD, so normally never) and aborts if an authenticator-code prompt shows up (the bearer
 replaces it). It then polls `guest-status.sh` until `tier2.status` is `done|failed` and no `bak adopt-*.status` is

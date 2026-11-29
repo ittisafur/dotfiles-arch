@@ -1,7 +1,7 @@
 #!/bin/sh
 # Stage 0 — one-click entry for a brand-new Omarchy machine.
 #
-#   curl -fsSL https://boot.levantarlabs.com | sh
+#   curl -fsSL https://boot.ittisafur.com | sh
 #
 # Asks for: the sudo password, an authenticator code, then the secrets-bundle passphrase (via /dev/tty,
 # so piping this script into sh is fine). Then: restores ~/.tokens, ~/.env and SSH
@@ -9,7 +9,7 @@
 # (never placed in a URL), runs FORCE=1 ./install/main.sh and ./install/test.sh.
 #
 # Env overrides (mostly for tests):
-#   BOOT_URL=https://boot.levantarlabs.com   where the secrets bundle lives
+#   BOOT_URL=https://boot.ittisafur.com   where the secrets bundle lives
 #   DOTFILES_REPO=https://github.com/ittisafur/dotfiles-arch.git
 #   DOTFILES_DIR=$HOME/dotfiles
 #   BOOTSTRAP_SKIP="pkgs import gh clone run"   any of these steps, space separated
@@ -26,7 +26,7 @@
 set -eu
 umask 077
 
-BOOT_URL=${BOOT_URL:-https://boot.levantarlabs.com}
+BOOT_URL=${BOOT_URL:-https://boot.ittisafur.com}
 BOOT_PASSPHRASE_DEADLINE=${BOOT_PASSPHRASE_DEADLINE:-60}  # seconds to enter the passphrase after an accepted code
 CODE_AT=
 DOTFILES_REPO=${DOTFILES_REPO:-https://github.com/ittisafur/dotfiles-arch.git}
@@ -110,7 +110,7 @@ bearer_url_ok() { # $1 url
     *) _h=$_a ;;
   esac
   _h=$(printf '%s' "$_h" | tr 'A-Z' 'a-z')
-  _allow=boot.levantarlabs.com
+  _allow=boot.ittisafur.com
   [ "$_h" = "$_allow" ] && return 0
   [ -n "${BOOT_ALLOW_BEARER_HOST:-}" ] && [ "$_h" = "$(printf '%s' "$BOOT_ALLOW_BEARER_HOST" | tr 'A-Z' 'a-z')" ] && return 0
   return 1
@@ -230,7 +230,7 @@ fetch_bundle() { # $1 url, $2 dest
   _url=$1; _out=$2; _tok="$HOME/.tokens/.boot"; _try=0; _bearer=0; _kind=; CODE_AT=
   if [ -s "$_tok" ] && [ -r "$_tok" ]; then
     if bearer_url_ok "$_url"; then _bearer=1
-    else warn "not sending the saved bearer to this URL (only https://boot.levantarlabs.com); using an authenticator code"; fi
+    else warn "not sending the saved bearer to this URL (only https://boot.ittisafur.com); using an authenticator code"; fi
   fi
   while :; do
     if [ "$_bearer" -eq 1 ]; then

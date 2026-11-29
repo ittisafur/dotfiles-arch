@@ -23,7 +23,7 @@ FORCE=1 ./install/main.sh
 TIER=all FORCE=1 ./install/main.sh       # everything in the foreground (golden-VM timing test)
 TIER=1 ./install/main.sh                 # tier 1 only        TIER=2 ./install/main.sh   tier 2 only (foreground)
 ONLY="repos project-deps" ./install/main.sh   # just these modules; SKIP="…" still works and wins over ONLY
-curl -fsSL https://boot.levantarlabs.com | TIER=all sh   # one-click, all foreground
+curl -fsSL https://boot.ittisafur.com | TIER=all sh   # one-click, all foreground
 ```
 
 - Tier 2 logs to `~/.local/state/dotfiles/tier2-<ts>.log`, keeps `~/.local/state/dotfiles/tier2.status`
@@ -67,7 +67,7 @@ FORCE_DB_RESET=1 …   # wipe Postgres/MySQL volumes (destructive)
 ## One-click on a new machine
 
 ```sh
-curl -fsSL https://boot.levantarlabs.com | sh
+curl -fsSL https://boot.ittisafur.com | sh
 ```
 
 Asks for the sudo password, then an authenticator code (6-digit TOTP; env `BOOT_OTP`, 3 tries, locked for an hour after 10 wrong codes), then the secrets-bundle passphrase, restores `~/.tokens`, `~/.env` and the SSH key,
@@ -123,7 +123,7 @@ tail -n 80 ~/.local/state/bak/shutdown-push.log
 ```
 
 Test without powering off: `SYNC_SHUTDOWN_SYNC_ONLY=1 sync-shutdown` (still writes the same log file). Dry print-only: `SYNC_SHUTDOWN_DRY=1 sync-shutdown`.
-After every `bak push` (and on demand with `bak report`, `--dry-run` prints the JSON without sending) `bak` best-effort POSTs a status report (host, last push, per-set last run/exit code) to `https://boot.levantarlabs.com/sync/status` with the `~/.tokens/.boot` bearer token (via curl stdin, only to that host, 10 s max). It never fails or slows the push: errors are one warning line, a missing token is silent, and it is skipped inside a VM unless `BAK_STATUS_IN_VM=1`.
+After every `bak push` (and on demand with `bak report`, `--dry-run` prints the JSON without sending) `bak` best-effort POSTs a status report (host, last push, per-set last run/exit code) to `https://boot.ittisafur.com/sync/status` with the `~/.tokens/.boot` bearer token (via curl stdin, only to that host, 10 s max). It never fails or slows the push: errors are one warning line, a missing token is silent, and it is skipped inside a VM unless `BAK_STATUS_IN_VM=1`.
 Nothing runs until `~/.tokens` has `restic_password`, `restic_repository`, `r2_access_key_id`, `r2_secret_access_key`.
 
 ## Test rig (`install/vm/`)

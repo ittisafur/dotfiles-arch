@@ -104,7 +104,7 @@
 #   BAK_SHUTDOWN_PUSH_SEC (90): hard timeout for bak shutdown-push
 #   BAK_BROWSE (0 = do not run `boot-agent browse-push` after a successful push)  BAK_BROWSE_TIMEOUT (60 s)
 #   BAK_TAG_SIZE_TTL (86400 s): max age of the cached per-tag size in <state>/tag-sizes.json  BAK_GIT_SCAN_TTL (21600 s)
-# Status report: `bak push` ends with a best-effort POST of a SyncReport to https://boot.levantarlabs.com/sync/status (10 s max,
+# Status report: `bak push` ends with a best-effort POST of a SyncReport to https://boot.ittisafur.com/sync/status (10 s max,
 # a failure is one warn line, silent without ~/.tokens/.boot, skipped inside a VM unless BAK_STATUS_IN_VM=1). The bearer token
 # goes via curl stdin config (never argv) and only to that exact host over https; BAK_STATUS_URL may change the path, not the host.
 # Report payload (client "bak/2"): sets[tag]={lastRunTs,lastRc,snapshots,sizeBytes} (sizeBytes = restic raw-data size of the latest
@@ -1479,7 +1479,7 @@ cmd_push() {
 
 # ---------- status report (best effort, never fails or slows push) ----------
 
-STATUS_ORIGIN=https://boot.levantarlabs.com
+STATUS_ORIGIN=https://boot.ittisafur.com
 
 json_str() { # JSON-escape $1 (backslash, quote, control chars)
   local s=$1

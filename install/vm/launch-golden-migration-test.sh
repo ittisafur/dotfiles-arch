@@ -14,7 +14,7 @@ DOTFILES=$(CDPATH= cd -P -- "$HERE/../.." && pwd)
 cat <<'EOF'
 === Credential locations (open these on the HOST; type into guest/browser) ===
   Golden VM user "tester" login (Hyprland/sudo):  ~/.tokens/.vm_golden_password
-  Boot web UI password (app.boot.levantarlabs.com/login):  ~/.tokens/.vm
+  Boot web UI password (app.boot.ittisafur.com/login):  ~/.tokens/.vm
   OTP for one-liner + web login:  authenticator app OR backup phrase (not in ~/.tokens)
   Tabs/History decrypt (/unlock):  ~/.tokens/.browse_identity
   SSH to guest (after DHCP):  ssh tester@<guest-ip>
@@ -43,7 +43,7 @@ fi
 log ""
 log "=== Inside the VM (console) ==="
 log "  1. Log in if locked — password from ~/.tokens/.vm_golden_password"
-log "  2. Terminal: curl -fsSL https://boot.levantarlabs.com | sh"
+log "  2. Terminal: curl -fsSL https://boot.ittisafur.com | sh"
 log "  3. Enter OTP or backup phrase, then secrets bundle passphrase when asked"
 log "  4. Wait for install + bak adopt to finish"
 log ""
@@ -59,7 +59,7 @@ else
   log "virt-manager not found; open the console manually in virt-manager"
 fi
 
-LOGIN_URL='https://app.boot.levantarlabs.com/login'
+LOGIN_URL='https://app.boot.ittisafur.com/login'
 if command -v xdg-open >/dev/null 2>&1; then
   log "Opening web login: $LOGIN_URL"
   xdg-open "$LOGIN_URL" >/dev/null 2>&1 || true

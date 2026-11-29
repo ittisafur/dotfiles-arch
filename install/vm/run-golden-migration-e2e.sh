@@ -73,7 +73,7 @@ done
 if [ "${ONELINER_DONE:-0}" != 1 ]; then
   log ""
   log "MANUAL STEP (in the guest desktop or ssh session):"
-  log "  curl -fsSL https://boot.levantarlabs.com | sh"
+  log "  curl -fsSL https://boot.ittisafur.com | sh"
   log "  Use OTP or backup phrase when prompted; ensure BACKUP_ADOPT restores learnings/works/browsers."
   log "  When install finishes and bak adopt completes, re-run:"
   log "    ONELINER_DONE=1 NO_REVERT=1 install/vm/run-golden-migration-e2e.sh $OUT"

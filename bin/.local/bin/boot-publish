@@ -1,6 +1,6 @@
 #!/bin/sh
 # boot-publish: publish install/bootstrap.sh to the boot worker so that
-#   curl -fsSL https://boot.levantarlabs.com | sh
+#   curl -fsSL https://boot.ittisafur.com | sh
 # serves the version in this repo. The script is stored in R2, not git: after ANY edit of
 # install/bootstrap.sh (and a commit) run this, or the one-liner stays stale.
 #
@@ -10,14 +10,14 @@
 #   boot-publish --force     upload even if already in sync / the file differs from HEAD
 #
 # Refuses: syntax errors, files over 512 KB (worker limit), uncommitted changes (unless --force).
-# Env: BOOT_URL (default https://boot.levantarlabs.com), DOTFILES_DIR (default ~/dotfiles),
+# Env: BOOT_URL (default https://boot.ittisafur.com), DOTFILES_DIR (default ~/dotfiles),
 #      BOOT_SCRIPT (file to publish, default $DOTFILES_DIR/install/bootstrap.sh).
 # Token: ~/.tokens/.boot (sent via curl's stdin config, never in argv). Values are never printed.
 
 set -eu
 umask 077
 
-BOOT_URL=${BOOT_URL:-https://boot.levantarlabs.com}
+BOOT_URL=${BOOT_URL:-https://boot.ittisafur.com}
 DOTFILES_DIR=${DOTFILES_DIR:-$HOME/dotfiles}
 SCRIPT=${BOOT_SCRIPT:-$DOTFILES_DIR/install/bootstrap.sh}
 MAX_BYTES=524288

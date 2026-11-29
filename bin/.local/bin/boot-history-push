@@ -14,7 +14,7 @@ STATE=${BAK_STATE_DIR:-$HOME/.local/state/bak}
 STAGE=$STATE/history-stage
 RECIPIENT=${BOOT_AGENT_RECIPIENT_FILE:-$HOME/.tokens/.browse_recipient}
 TOKEN=${BOOT_AGENT_TOKEN_FILE:-$HOME/.tokens/.boot}
-BOOT_URL=${BOOT_URL:-https://boot.levantarlabs.com}
+BOOT_URL=${BOOT_URL:-https://boot.ittisafur.com}
 EXPORT=${BAK_HISTORY_EXPORT:-$HOME/dotfiles/restic/.config/backup/history-browse-export.py}
 STATE_JSON=$STATE/browse-history-state.json
 

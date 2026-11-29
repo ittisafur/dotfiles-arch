@@ -1,5 +1,5 @@
 #!/bin/sh
-# boot-otp-setup: create the TOTP seed that protects boot.levantarlabs.com/secrets.age.
+# boot-otp-setup: create the TOTP seed that protects boot.ittisafur.com/secrets.age.
 # Generates a 160-bit seed, shows it as a QR code (scan it with Google Authenticator / Aegis /
 # 1Password) plus the text seed (save it in Bitwarden/1Password: it is the recovery if the
 # phone is lost), asks for a current code to prove the scan worked (RFC 6238: SHA1, 30 s,
@@ -19,7 +19,7 @@
 # The seed is never written to disk, to a log or into the secrets bundle: it lives in shell
 # variables and a pipe. Run this yourself in a terminal, not through an assistant.
 # Env: BOOT_REPO (default ~/Works/LevantarLabs/boot).
-# Env: BOOT_URL (default https://boot.levantarlabs.com), BOOT_ALLOW_BEARER_HOST, BOOT_OTP_WORDS (wordlist override).
+# Env: BOOT_URL (default https://boot.ittisafur.com), BOOT_ALLOW_BEARER_HOST, BOOT_OTP_WORDS (wordlist override).
 # Test hooks (non-interactive): BOOT_OTP_SEED (use this seed), BOOT_OTP_CODE (code to confirm), BOOT_OTP_SAVED=1.
 
 set -eu
@@ -65,7 +65,7 @@ else
 fi
 [ "${#SEED}" -eq 32 ] || die "unexpected seed length"
 
-URL="otpauth://totp/Boot:levantarlabs?secret=$SEED&issuer=Boot"
+URL="otpauth://totp/Boot:ittisafur?secret=$SEED&issuer=Boot"
 if [ -z "${BOOT_OTP_CODE:-}" ]; then
   command -v qrencode >/dev/null 2>&1 || die "qrencode missing (omarchy pkg add qrencode)"
   printf '%s' "$URL" | qrencode -t ansiutf8
@@ -115,7 +115,7 @@ esac
 }
 
 # ---- single-use backup phrases ----------------------------------------------------------------
-BOOT_URL=${BOOT_URL:-https://boot.levantarlabs.com}
+BOOT_URL=${BOOT_URL:-https://boot.ittisafur.com}
 
 # Same rule as bootstrap.sh: the bearer only ever goes to https://<pinned boot host>.
 bearer_url_ok() { # $1 url
@@ -129,7 +129,7 @@ bearer_url_ok() { # $1 url
     *) _h=$_a ;;
   esac
   _h=$(printf '%s' "$_h" | tr 'A-Z' 'a-z')
-  _allow=boot.levantarlabs.com
+  _allow=boot.ittisafur.com
   [ "$_h" = "$_allow" ] && return 0
   [ -n "${BOOT_ALLOW_BEARER_HOST:-}" ] && [ "$_h" = "$(printf '%s' "$BOOT_ALLOW_BEARER_HOST" | tr 'A-Z' 'a-z')" ] && return 0
   return 1
@@ -167,7 +167,7 @@ setup_codes() {
     command -v curl >/dev/null 2>&1 || die "curl missing"
     _tok="$HOME/.tokens/.boot"
     [ -s "$_tok" ] && [ -r "$_tok" ] || die "no bearer in ~/.tokens/.boot: run this on a trusted machine"
-    bearer_url_ok "$BOOT_URL" || die "refusing to send the bearer to $BOOT_URL (only https://boot.levantarlabs.com)"
+    bearer_url_ok "$BOOT_URL" || die "refusing to send the bearer to $BOOT_URL (only https://boot.ittisafur.com)"
   fi
   _gen=$(gen_codes "$_wl") || die "could not generate backup phrases"
   _json=$(printf '%s\n' "$_gen" | sed -n 11p)

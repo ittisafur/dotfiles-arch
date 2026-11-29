@@ -35,7 +35,7 @@ for c in ssh virsh scp; do
 done
 : >"$T/calls"
 if PATH="$T/stub:$PATH" HOME="$T/h0" A2Z_DRY_RUN=1 sh "$V/test-a2z.sh" "$T/a2z-out" >"$T/dry.out" 2>&1; then ok "A2Z_DRY_RUN exits 0"; else bad "A2Z_DRY_RUN failed: $(head -n 3 "$T/dry.out")"; fi
-grep -q 'DRY RUN' "$T/dry.out" && grep -q 'snapshot-revert' "$T/dry.out" && grep -q 'boot.levantarlabs.com' "$T/dry.out" && grep -q 'PASS only if' "$T/dry.out" \
+grep -q 'DRY RUN' "$T/dry.out" && grep -q 'snapshot-revert' "$T/dry.out" && grep -q 'boot.ittisafur.com' "$T/dry.out" && grep -q 'PASS only if' "$T/dry.out" \
   && ok "dry run prints the plan (revert, one-liner, verdict rule)" || bad "dry-run plan incomplete"
 [ ! -s "$T/calls" ] && ok "dry run invoked neither ssh nor virsh" || bad "dry run called: $(head -n 2 "$T/calls")"
 [ ! -e "$T/a2z-out" ] && ok "dry run created no outdir" || bad "dry run wrote $T/a2z-out"

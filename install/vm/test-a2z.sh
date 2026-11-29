@@ -8,7 +8,7 @@
 #      Refused when the host is itself a VM. A2Z_BACKUP_SETS overrides the list.
 #   1. revert SNAPSHOT (default fresh-spice) --running, wait for ssh, set guest clock + timezone (guest-tz.sh), grow the disk (guest-disk.sh)
 #   2. copy ONLY the bearer ~/.tokens/.boot into the guest (mode 600, over ssh stdin, never argv)
-#   3. run `curl -fsSL https://boot.levantarlabs.com | sh` in the guest over `ssh -tt`, driven by pty-feed.py: it types the
+#   3. run `curl -fsSL https://boot.ittisafur.com | sh` in the guest over `ssh -tt`, driven by pty-feed.py: it types the
 #      bundle passphrase (host file ~/.tokens/.vm) at the age prompt, and the sudo password if one is ever asked
 #      (the guest has NOPASSWD, so normally none). Nothing secret is in argv, env or any log: the feeder scrubs it.
 #   4. wait for tier 2 (tier2.status state=done|failed) and the background `bak adopt` restores (guest-status.sh)
@@ -27,7 +27,7 @@
 #   A2Z_POLL=30                 seconds between status polls
 #   A2Z_ALLOW_FAILED="mod ..."  tier-2 modules whose failure is by design (default: none)
 #   TIER1_MAX_SECONDS=600       PARITY_SKIP="..." sections for clone-parity.sh
-#   A2Z_BOOT_URL=https://boot.levantarlabs.com
+#   A2Z_BOOT_URL=https://boot.ittisafur.com
 #   A2Z_SHUTDOWN=1              `virsh shutdown` the VM at the end (never destroy; never the Omarchy shutdown menu)
 #   A2Z_DRY_RUN=1               print the plan and exit; touches neither virsh nor ssh
 #
@@ -39,7 +39,7 @@ OUT=${1:-/tmp/a2z-out}
 PPFILE=${A2Z_PASSPHRASE_FILE:-$HOME/.tokens/.vm}
 SUDOFILE=${A2Z_SUDO_PASSWORD_FILE:-$HOME/.tokens/.vm_golden_password}
 BEARER=$HOME/.tokens/.boot
-BOOT_URL=${A2Z_BOOT_URL:-https://boot.levantarlabs.com}
+BOOT_URL=${A2Z_BOOT_URL:-https://boot.ittisafur.com}
 TMO=${A2Z_TIMEOUT:-5400}; POLL=${A2Z_POLL:-30}; T1MAX=${TIER1_MAX_SECONDS:-600}
 GPP='$HOME/.cache/.a2z-bundle-pass'   # guest path of the passphrase file in the BOOT_PASSPHRASE_FILE route (expanded by the guest shell)
 C="virsh -c qemu:///system"
