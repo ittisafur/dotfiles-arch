@@ -1,3 +1,10 @@
+-- Terminal Neovim lets the themed terminal show through. Neovide 0.16 paints a
+-- missing Normal background as black, and g:neovide_background_color is gone,
+-- so the colorscheme has to keep the Omarchy theme color itself.
+if vim.g.neovide then
+	return
+end
+
 -- Make highlight groups transparent while preserving their other attributes
 local function make_transparent(name)
 	local ok, hl = pcall(vim.api.nvim_get_hl, 0, { name = name, link = false })

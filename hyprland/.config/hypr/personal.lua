@@ -11,3 +11,6 @@ o.window("^(TopTracker|upwork|Upwork)$", { tag = "-default-opacity", opacity = "
 o.window("[Vv]ivaldi.*", { tag = "-default-opacity", opacity = "1.0 override 1.0 override", no_blur = true })
 o.window("^(org\\.inkscape\\.Inkscape|inkscape)$", { tag = "-default-opacity", opacity = "1.0 override 1.0 override", no_blur = true })
 o.window("^(libreoffice.*|soffice)$", { tag = "-default-opacity", opacity = "1.0 override 1.0 override", no_blur = true })
+
+-- Neovide: slight transparency (Omarchy transparent-window tag).
+o.transparent_window("^(neovide)$")

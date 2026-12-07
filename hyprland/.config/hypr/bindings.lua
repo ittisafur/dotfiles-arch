@@ -20,6 +20,12 @@ o.bind("SUPER + SHIFT + K", "Beekeeper", {
   focus = "[Bb]eekeeper",
 })
 
+-- Neovide (SUPER + SHIFT + N stays the terminal editor)
+o.bind("SUPER + ALT + N", "Neovide", {
+  launch = "neovide",
+  focus = "^(neovide)$",
+})
+
 -- Lazygit (TUI in foot)
 o.bind("SUPER + SHIFT + L", "Lazygit", { tui = "lazygit", focus = true })
 
