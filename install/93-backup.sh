@@ -6,12 +6,36 @@
 #   BACKUP_NO_SYSTEMD=1 skip enabling timers (containers, WSL without a user manager)
 #   BACKUP_PUSH_IN_VM=1 enable bak-push.timer even inside a VM (by default a VM never pushes to the remote: `bak push` and
 #                       sync-shutdown refuse there too, and VM snapshots carry the tag `vm` so a real restore never picks them)
+#   BAK_PREBUILT=0      do not install the prebuilt Rust bak. By default the release pinned in install/bak-release.env goes to
+#                       ${BAK_RS_PREFIX:-~/.local/libexec/bak}/bak (where the ~/.local/bin/bak shim runs it), sha256 + --version
+#                       checked by install/bak-prebuilt.sh. No pin (empty values), offline or any failure: one log/warn line,
+#                       the binary already there stays (or the shim keeps running bak-sh); never fails the module.
 # Needs ~/.tokens/.restic_password. The remote (R2) is optional: without ~/.tokens/.restic_repository
-# the backups are local-only and `bak push` no-ops. Nothing here blocks on the network.
+# the backups are local-only and `bak push` no-ops. Nothing here blocks on the network (the pinned prebuilt
+# download is time-capped and skipped when nothing is pinned).
 
 _backup_configured() {
   _td=${BAK_TOKENS_DIR:-$HOME/.tokens}
   [ -r "$_td/.restic_password" ] || [ -n "${RESTIC_PASSWORD:-}${RESTIC_PASSWORD_FILE:-}" ]
+}
+
+# Prebuilt Rust bak (release pinned in install/bak-release.env, see install/bak-prebuilt.sh) into the shim's BAK_RS path.
+_backup_install_rust_bak() {
+  if [ "${BAK_PREBUILT:-}" = 0 ]; then
+    log "bak (prebuilt): BAK_PREBUILT=0 — skipped"
+    return 0
+  fi
+  if ! command -v install_bak_prebuilt_pinned >/dev/null 2>&1; then
+    _bk_lib=${INSTALL_DIR:-$DOTFILES_ROOT/install}/bak-prebuilt.sh
+    # shellcheck disable=SC1090
+    [ -r "$_bk_lib" ] && . "$_bk_lib"
+  fi
+  if ! command -v install_bak_prebuilt_pinned >/dev/null 2>&1; then
+    warn "bak (prebuilt): install/bak-prebuilt.sh not loaded — skipped"
+    return 0
+  fi
+  install_bak_prebuilt_pinned bak "${BAK_RS_PREFIX:-$HOME/.local/libexec/bak}/bak" || true
+  return 0
 }
 
 install_backup() {
@@ -30,6 +54,9 @@ install_backup() {
     stow --no-folding -d "$DOTFILES_ROOT" -t "$HOME" -R "$_pkg" || die "stow failed for $_pkg"
   done
   [ -x "$HOME/.local/bin/bak" ] || die "bak not linked into ~/.local/bin"
+
+  # The Rust bak, before anything runs bak (init/adopt) or a timer/unit is enabled. Never fatal.
+  _backup_install_rust_bak || true
 
   if ! _backup_configured; then
     warn "backup not configured: token-set restic_password   (R2 later: restic_repository r2_access_key_id r2_secret_access_key)"

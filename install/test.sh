@@ -859,6 +859,47 @@ if grep -Fq 'cmd_changed' "$DOTFILES_ROOT/bin/.local/bin/bak-sh" && \
 else
   bad "bak missing changed/pending-bytes/shutdown-push helpers"
 fi
+# Prebuilt Rust bak / boot-agent: the release pin (parsed, never sourced, by install/bak-prebuilt.sh) and its helper.
+_pin=$DOTFILES_ROOT/install/bak-release.env
+if [ -f "$_pin" ]; then
+  ok "file install/bak-release.env"
+  _pin_extra=$(grep -Ev '^[[:space:]]*(#|$)' "$_pin" | grep -Ev '^BAK_RELEASE_(VERSION|SHA256_BAK|SHA256_AGENT)=' || true)
+  _pin_dup=
+  for _k in BAK_RELEASE_VERSION BAK_RELEASE_SHA256_BAK BAK_RELEASE_SHA256_AGENT; do
+    [ "$(grep -c "^$_k=" "$_pin")" -eq 1 ] || _pin_dup="$_pin_dup $_k"
+  done
+  if [ -z "$_pin_extra" ] && [ -z "$_pin_dup" ]; then
+    ok "bak-release.env: only VERSION/SHA256_BAK/SHA256_AGENT, each once"
+  else
+    bad "bak-release.env: unexpected lines or keys not exactly once:${_pin_dup} $(printf '%s' "$_pin_extra" | tr '\n' '|')"
+  fi
+  # Values as the installer reads them (the file only: never the environment).
+  _pin_get() { ( unset BAK_RELEASE_VERSION BAK_RELEASE_SHA256_BAK BAK_RELEASE_SHA256_AGENT; . "$DOTFILES_ROOT/install/bak-prebuilt.sh"; bak_release_file_get "$_pin" "$1" ); }
+  _pv=$(_pin_get BAK_RELEASE_VERSION); _psb=$(_pin_get BAK_RELEASE_SHA256_BAK); _psa=$(_pin_get BAK_RELEASE_SHA256_AGENT)
+  if [ -z "$_pv" ] || printf '%s\n' "$_pv" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?'; then
+    ok "bak-release.env: version empty or semver (${_pv:-<none pinned>})"
+  else
+    bad "bak-release.env: BAK_RELEASE_VERSION '$_pv' is not X.Y.Z"
+  fi
+  _pin_hex=1
+  for _h in "$_psb" "$_psa"; do
+    [ -z "$_h" ] || printf '%s\n' "$_h" | grep -Eqx '[0-9a-f]{64}' || _pin_hex=
+  done
+  if [ -n "$_pin_hex" ]; then ok "bak-release.env: sha256 values empty or 64 lowercase hex"; else bad "bak-release.env: a sha256 is not 64 lowercase hex"; fi
+  if { [ -z "$_pv" ] && [ -z "$_psb" ] && [ -z "$_psa" ]; } || { [ -n "$_pv" ] && [ -n "$_psb" ] && [ -n "$_psa" ]; }; then
+    ok "bak-release.env: consistent (all empty or all set)"
+  else
+    bad "bak-release.env: version and both sha256 values must be all empty or all set"
+  fi
+else
+  bad "missing: install/bak-release.env"
+fi
+if sh -n "$DOTFILES_ROOT/install/bak-prebuilt.sh" 2>/dev/null && grep -q '^install_bak_prebuilt()' "$DOTFILES_ROOT/install/bak-prebuilt.sh" \
+  && grep -Fq '. "$INSTALL_DIR/bak-prebuilt.sh"' "$DOTFILES_ROOT/install/main.sh"; then
+  ok "install/bak-prebuilt.sh (syntax, sourced by main.sh)"
+else
+  bad "install/bak-prebuilt.sh: syntax error, or not sourced by main.sh"
+fi
 if [ -f "$DOTFILES_ROOT/install/vm/check-browser-restore.sh" ]; then
   if sh -n "$DOTFILES_ROOT/install/vm/check-browser-restore.sh" 2>/dev/null; then
     ok "script install/vm/check-browser-restore.sh (syntax)"
@@ -954,6 +995,7 @@ if [ -f "$DOTFILES_ROOT/install/tests/apps.sh" ]; then if sh "$DOTFILES_ROOT/ins
 if [ -f "$DOTFILES_ROOT/install/tests/coverage.sh" ]; then if sh "$DOTFILES_ROOT/install/tests/coverage.sh" >/dev/null 2>&1; then ok "bak coverage: databases, downloads, home, agent state"; else bad "bak coverage: databases, downloads, home, agent state"; fi; fi
 if [ -f "$DOTFILES_ROOT/install/tests/syncstatus.sh" ]; then if sh "$DOTFILES_ROOT/install/tests/syncstatus.sh" >/dev/null 2>&1; then ok "bar sync status: first backup pending, VM push"; else bad "bar sync status: first backup pending, VM push"; fi; fi
 if [ -f "$DOTFILES_ROOT/install/tests/restore.sh" ]; then if sh "$DOTFILES_ROOT/install/tests/restore.sh" >/dev/null 2>&1; then ok "bak restore robustness"; else bad "bak restore robustness"; fi; fi
+if [ -f "$DOTFILES_ROOT/install/tests/bak-prebuilt.sh" ]; then if sh "$DOTFILES_ROOT/install/tests/bak-prebuilt.sh" >/dev/null 2>&1; then ok "prebuilt bak installer: pin, sha256, --version, atomic"; else bad "prebuilt bak installer: pin, sha256, --version, atomic"; fi; fi
 if [ -f "$DOTFILES_ROOT/install/tests/vmrig.sh" ]; then if sh "$DOTFILES_ROOT/install/tests/vmrig.sh" >/dev/null 2>&1; then ok "VM rig: parity, feeder, a2z dry run"; else bad "VM rig: parity, feeder, a2z dry run"; fi; fi
 
 if [ "$fail" -ne 0 ]; then

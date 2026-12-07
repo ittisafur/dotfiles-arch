@@ -1,7 +1,7 @@
 #!/bin/sh
 # bak: coexistence shim while bak is ported from bash to Rust (the strangler pattern).
 # The bash implementation is the sibling file `bak-sh`; the Rust binary is installed separately
-# (boot repo, install/95-boot-agent.sh with BOOT_INSTALL_BAK_RS=1). Both use the same state files and
+# (boot repo: the pinned prebuilt release via install/93-backup.sh, or built by install/95-boot-agent.sh). Both use the same state files and
 # flock files, so they can run side by side.
 #   BAK_RS=<file>      Rust bak to run (default ~/.local/libexec/bak/bak); used only when it is executable
 #   BAK_SH=<file>      bash bak; exported for the Rust binary, which execs "$BAK_SH" "$@" for commands it

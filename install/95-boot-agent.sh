@@ -1,16 +1,27 @@
 # shellcheck shell=sh
-# Build + install boot-agent (Rust, from the boot repo cloned by the `repos` module) into ~/.local/bin.
+# Install boot-agent (Rust, boot repo apps/agent) into ~/.local/bin, and the Rust `bak` next to the bak shim: built from
+# source (the boot repo cloned by the `repos` module), or the prebuilt release pinned in install/bak-release.env.
 # `bak push` calls `boot-agent browse-push` when it is on PATH. The age recipient/identity come from
 # ~/.tokens (restored by the secrets bundle); nothing here reads or generates keys.
 #   BOOT_REPO=<dir>          boot checkout (default ~/Works/LevantarLabs/boot)
 #   BOOT_AGENT_PREFIX=<dir>  install dir (default ~/.local/bin)
 #   BOOT_AGENT_NO_PKG=1      never try to install rust via pacman when cargo is missing
-#   BOOT_INSTALL_BAK_RS=1    also install the Rust `bak` from the same workspace build (default off: not reviewed yet).
+#   BOOT_INSTALL_BAK_RS=0    do not install the Rust `bak` (default 1: also install it, from the same build or prebuilt).
 #                            ~/.local/bin/bak is a shim that runs it when present and falls back to the bash bak-sh.
 #   BAK_RS_PREFIX=<dir>      install dir for the Rust bak (default ~/.local/libexec/bak; the shim's default BAK_RS)
+#   BOOT_AGENT_PREBUILT=1    prefer the pinned prebuilt release over a source build (falls back to the build if it fails)
+# Which way (prebuilt = install/bak-prebuilt.sh: download, sha256 against the pin, `--version` check, atomic rename):
+#   BOOT_AGENT_PREBUILT=1          prebuilt boot-agent (+ prebuilt bak if none is installed); on failure / no pin: as below.
+#   no boot repo                   prebuilt as above when a release is pinned, else skipped with a warning (as before).
+#   repo, binaries up to date      nothing to do.
+#   repo, no cargo on PATH         prebuilt as above when a release is pinned; else (no pin, or it failed) install rust via
+#                                  pacman and build, as before.
+#   repo + cargo                   build from source exactly as before (the pin is not used).
 # Optional module: every problem is a warning, the module always exits 0.
 # Rebuilds only when a wanted binary is missing or older than apps/agent/crates, Cargo.toml or Cargo.lock
-# (apps/agent is a cargo workspace: crates/agent, crates/core, crates/bak).
+# (apps/agent is a cargo workspace: crates/agent, crates/core, crates/bak). A prebuilt binary is replaced only when
+# its `--version` differs from the pin, and a Rust bak already installed is never replaced from here (module backup
+# keeps it on the pinned release).
 
 install_boot_agent() {
   _ba_repo=${BOOT_REPO:-$HOME/Works/LevantarLabs/boot}
@@ -18,9 +29,15 @@ install_boot_agent() {
   _ba_dir=$_ba_repo/apps/agent
   _ba_bin=$_ba_prefix/boot-agent
   _ba_bak=
-  if [ "${BOOT_INSTALL_BAK_RS:-}" = 1 ]; then _ba_bak=${BAK_RS_PREFIX:-$HOME/.local/libexec/bak}/bak; fi
+  if [ "${BOOT_INSTALL_BAK_RS:-1}" = 1 ]; then _ba_bak=${BAK_RS_PREFIX:-$HOME/.local/libexec/bak}/bak; fi
+
+  if [ "${BOOT_AGENT_PREBUILT:-}" = 1 ]; then
+    if _ba_prebuilt "$_ba_bin" "$_ba_bak"; then return 0; fi
+    log "boot-agent: no prebuilt installed (BOOT_AGENT_PREBUILT=1) — trying the source build"
+  fi
 
   if [ ! -f "$_ba_dir/Cargo.toml" ]; then
+    if [ "${BOOT_AGENT_PREBUILT:-}" != 1 ] && _ba_prebuilt "$_ba_bin" "$_ba_bak"; then return 0; fi
     warn "boot-agent: no boot repo at $_ba_repo (run module repos first; needs GitHub auth) — skipped"
     return 0
   fi
@@ -36,6 +53,10 @@ install_boot_agent() {
   if ! command -v cargo >/dev/null 2>&1 && command -v mise >/dev/null 2>&1; then
     _ba_mise=$(mise which cargo 2>/dev/null || true)
     [ -n "$_ba_mise" ] && PATH="$(dirname "$_ba_mise"):$PATH"
+  fi
+  # No cargo: a pinned prebuilt beats installing a whole toolchain. Without a pin (or if it fails): as before.
+  if ! command -v cargo >/dev/null 2>&1 && [ "${BOOT_AGENT_PREBUILT:-}" != 1 ] && _ba_prebuilt "$_ba_bin" "$_ba_bak"; then
+    return 0
   fi
   if ! command -v cargo >/dev/null 2>&1 && [ -z "${BOOT_AGENT_NO_PKG:-}" ] && command -v omarchy >/dev/null 2>&1; then
     log "boot-agent: cargo missing, installing rust"
@@ -69,6 +90,31 @@ install_boot_agent() {
       log "bak (Rust): installed $_ba_bak (the ~/.local/bin/bak shim now runs it; BAK_SH_FALLBACK=1 forces bak-sh)"
     else
       warn "bak (Rust): could not install to $_ba_bak"
+    fi
+  fi
+  return 0
+}
+
+# _ba_prebuilt <boot-agent dest> <bak dest or empty>: pinned prebuilt boot-agent, plus the prebuilt bak when one is
+# wanted and none is installed yet. 0 when boot-agent is now the pinned release; non-zero (logged/warned) otherwise.
+_ba_prebuilt() {
+  if ! command -v install_bak_prebuilt_pinned >/dev/null 2>&1; then
+    _ba_lib=${INSTALL_DIR:-$DOTFILES_ROOT/install}/bak-prebuilt.sh
+    # shellcheck disable=SC1090
+    [ -r "$_ba_lib" ] && . "$_ba_lib"
+  fi
+  if ! command -v install_bak_prebuilt_pinned >/dev/null 2>&1; then
+    warn "boot-agent: install/bak-prebuilt.sh not loaded — no prebuilt"
+    return 1
+  fi
+  _ba_rc=0
+  install_bak_prebuilt_pinned boot-agent "$1" || _ba_rc=$?
+  [ "$_ba_rc" -eq 0 ] || return "$_ba_rc"
+  if [ -n "$2" ]; then
+    if [ -x "$2" ]; then
+      log "present: bak (Rust) at $2 — left as is (module backup keeps it on the pinned release)"
+    else
+      install_bak_prebuilt_pinned bak "$2" || warn "bak (Rust): prebuilt not installed — the shim keeps using bak-sh"
     fi
   fi
   return 0
