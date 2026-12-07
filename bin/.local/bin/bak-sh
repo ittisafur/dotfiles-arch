@@ -160,6 +160,8 @@ STALE_HISTORY=${BAK_STALE_HISTORY:-129600}      # 36h (daily)
 BROWSER_PATHS=${BAK_BROWSER_PATHS:-"$HOME/.config/google-chrome $HOME/.config/chromium $HOME/.config/BraveSoftware $HOME/.config/vivaldi $HOME/.config/microsoft-edge $HOME/.mozilla $HOME/.config/mozilla $HOME/.local/share/keyrings"}
 BROWSER_PROCS=${BAK_BROWSER_PROCS:-"chrome chromium brave vivaldi-bin msedge firefox"}
 MEDIA_PATHS=${BAK_MEDIA_PATHS:-"$HOME/Pictures $HOME/Videos"}
+MEDIA_MAX_FILE=${BAK_MEDIA_MAX_FILE:-1G}   # media + home: skip single files larger than this (restic/find size, e.g. 1G, 500M)
+[[ $MEDIA_MAX_FILE =~ ^[1-9][0-9]*[kMG]$ ]] || { printf 'bak: invalid BAK_MEDIA_MAX_FILE=%s (use e.g. 1G or 500M)\n' "$MEDIA_MAX_FILE" >&2; exit 2; }
 ALL_TAGS="learnings tabs history browsers works media databases downloads home"
 LIMIT_UP=${BAK_LIMIT_UPLOAD:-2048}              # KiB/s, applies to push/remote ops
 LIMIT_DOWN=${BAK_LIMIT_DOWNLOAD:-0}
@@ -1234,7 +1236,12 @@ backup_tag() { # tag dry-run(0/1)  — runs against the LOCAL repo only
     home)
       local roots=() hp bytes max
       for hp in "$HOME/.bash_history" "$HOME/.psql_history" "$HOME/.mysql_history" "$HOME/notes" "$HOME/ai-examples" "$HOME/security-audit-skill" "$HOME/setup-remote-win" "$HOME/Backups" "$HOME/clipboard"; do [ -e "$hp" ] && roots+=("$hp"); done
-      for hp in "$HOME"/*.mp4 "$HOME"/*.mkv "$HOME"/*.webm "$HOME"/*.gif; do [ -f "$hp" ] && roots+=("$hp"); done
+      for hp in "$HOME"/*.mp4 "$HOME"/*.mkv "$HOME"/*.webm "$HOME"/*.gif; do
+        [ -f "$hp" ] || continue
+        # Named roots bypass restic's excludes, so the per-file media cap is applied here.
+        if [ -n "$(find "$hp" -maxdepth 0 -size +"$MEDIA_MAX_FILE" -print 2>/dev/null)" ]; then say "home: skipping ${hp#"$HOME"/} (over $MEDIA_MAX_FILE)"; continue; fi
+        roots+=("$hp")
+      done
       [ "${#roots[@]}" -gt 0 ] || { say "home: no matching files"; return 10; }
       bytes=$(du -sb "${roots[@]}" | awk '{s+=$1} END{print s+0}'); say "home: staged $(human_bytes "$bytes")"
       max=$((${BAK_HOME_MAX_MB:-300} * 1048576)); [ "$bytes" -le "$max" ] || warn "home: size exceeds BAK_HOME_MAX_MB=${BAK_HOME_MAX_MB:-300}"
@@ -1272,8 +1279,10 @@ backup_tag() { # tag dry-run(0/1)  — runs against the LOCAL repo only
       local roots=()
       for p in $MEDIA_PATHS; do [ -d "$p" ] && roots+=("$p"); done
       [ "${#roots[@]}" -gt 0 ] || { say "media: no Pictures/Videos dirs"; return 10; }
-      say "media: ${#roots[@]} dir(s)"
-      restic "${args[@]}" "${roots[@]}" || rc=$?
+      say "media: ${#roots[@]} dir(s); files over $MEDIA_MAX_FILE are skipped"
+      local big; big=$(find "${roots[@]}" -type f -size +"$MEDIA_MAX_FILE" 2>/dev/null | wc -l)
+      [ "$big" -eq 0 ] || say "media: skipping $big file(s) over $MEDIA_MAX_FILE"
+      restic "${args[@]}" --exclude-larger-than "$MEDIA_MAX_FILE" "${roots[@]}" || rc=$?
       ;;
     *) die "unknown tag: $tag" ;;
   esac
