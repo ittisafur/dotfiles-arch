@@ -97,7 +97,12 @@ def running_jobs():
     for line in out.splitlines():
         f = line.split()
         if len(f) >= 4 and f[3] in ("running", "start", "start-pre", "start-post") and "shutdown-push" not in f[0]:
-            jobs.append(f[0].removesuffix(".service").removeprefix("bak-"))
+            name = f[0].removesuffix(".service").removeprefix("bak-")
+            # bak-sync-now-<epoch> is the click wrapper, not a backup job: show it once, as "sync now".
+            if name.startswith("sync-now-"):
+                name = "sync now"
+            if name not in jobs:
+                jobs.append(name)
     return jobs
 
 
@@ -146,7 +151,10 @@ else:
 
 W = 42
 rule = " " + "─" * (W - 1)
-lines = [f" bak sync{head:>{W - 9}}", rule, f"   {'set':<10}{'last run':>8}{'size':>10}"] + rows + [rule]
+room = W - 10  # " bak sync" + one space
+if len(head) > room:
+    head = head[: room - 1] + "…"
+lines = [f" bak sync {head:>{room}}", rule, f"   {'set':<10}{'last run':>8}{'size':>10}"] + rows + [rule]
 
 # R2: <state>/remote-size "ts bytes objects list|restic"; <state>/cf-size "sample_epoch bytes objects fetched"
 r = rd("remote-size").split()
@@ -172,5 +180,9 @@ else:
     lines.append(f" R2  pushed {ago(lp)} ago (size not measured yet)")
 lines += [rule, f" {'click: sync now':<20}{'right-click: details':>{W - 21}}"]
 
+# The tooltip centres each line, so pad every line to the same width: otherwise a longer row
+# (e.g. one with "failed (rc 1)") is shifted left of the others.
+width = max(len(l) for l in lines)
+lines = [l.ljust(width) for l in lines]
 print(json.dumps({"text": icon, "tooltip": "\n".join(lines), "class": cls}, ensure_ascii=False))
 PY
