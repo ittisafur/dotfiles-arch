@@ -12,6 +12,7 @@ bash/.config/bash/exports.sh
 .tokens/
 
 # Noise / logs
+.wrangler/
 *.log
 firebase-debug.log
 tmux-*-*.log
