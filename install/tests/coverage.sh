@@ -179,7 +179,8 @@ export BAK_WORKS_ROOTS=$HOME/Works BAK_WORKS_GIT_EXCLUDE=0 BAK_ADOPT_FG_DELAY=0 
 unset RESTIC_REPOSITORY RESTIC_PASSWORD_FILE BAK_RESTORE_HOST BAK_ADOPT_ALLOW_VM BACKUP_PUSH_IN_VM BAK_SOURCE BAK_OLD_HOME BAK_DB_IN_VM BAK_LEARN_PATHS 2>/dev/null || true
 PATH=$PATH_STUB; export PATH
 mkdir -p "$HOME/Downloads/code" "$HOME/Downloads/docs" "$HOME/.config/backup" "$HOME/.local/bin" "$HOME/Works" "$T/tokens"
-cp "$BAK" "$HOME/.local/bin/bak"; chmod +x "$HOME/.local/bin/bak"
+# a copy of the shim alone would have no sibling bak-sh: install the bash implementation itself
+cp "$ROOT/bin/.local/bin/bak-sh" "$HOME/.local/bin/bak"; chmod +x "$HOME/.local/bin/bak"
 
 snap_ls() { RESTIC_REPOSITORY=$BAK_LOCAL_REPO restic --no-lock ls latest --tag "$1" --recursive 2>/dev/null || true; }   # tag -> one path per line
 snap_json() { RESTIC_REPOSITORY=$BAK_LOCAL_REPO restic --no-lock snapshots --tag "$1" --json 2>/dev/null || true; }
@@ -334,7 +335,7 @@ ok 'adopt learnings: mcpServers merged (.pre-merge), --skip-old-files semantics 
 printf 'FRESH-MACHINE\n' >"$N/.claude/CLAUDE.md"
 ( HOME=$N BAK_STATE_DIR=$T/nstate/bak XDG_STATE_HOME=$T/nstate "$BAK" adopt learnings >/dev/null 2>&1 ) || bad 'second adopt'
 [ "$(cat "$N/.claude/CLAUDE.md")" = FRESH-MACHINE ] || bad 'bak adopt overwrote an existing file'
-grep -q -- '--skip-old-files' "$BAK" || bad 'adopt still uses --skip-old-files'
+grep -q -- '--skip-old-files' "$ROOT/bin/.local/bin/bak-sh" || bad 'adopt still uses --skip-old-files'
 ok 'adopt never overwrites existing files'
 
 # ============================ npx skills reinstall (install/89-agent-skills.sh) ============================

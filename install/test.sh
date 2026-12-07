@@ -802,7 +802,7 @@ else
 fi
 
 # --- one-click / backup / VM rig (presence + syntax; behaviour is covered by install/vm) ---
-for _f in bin/.local/bin/secrets-export bin/.local/bin/secrets-import bin/.local/bin/bak bin/.local/bin/boot-publish bin/.local/bin/boot-otp-unlock bin/.local/bin/boot-otp-setup bin/.local/bin/sync-shutdown \
+for _f in bin/.local/bin/secrets-export bin/.local/bin/secrets-import bin/.local/bin/bak bin/.local/bin/bak-sh bin/.local/bin/boot-publish bin/.local/bin/boot-otp-unlock bin/.local/bin/boot-otp-setup bin/.local/bin/sync-shutdown \
   install/bootstrap.sh install/main.sh install/25-git.sh install/55-workdev.sh install/96-restore.sh install/97-project-deps.sh install/66-jupyter.sh install/ipython-nvim-markdown.py install/68-nvim.sh install/92-repos.sh install/93-backup.sh install/94-virt.sh install/95-boot-agent.sh \
   install/vm/run.sh install/vm/test-run.sh; do
   if [ -f "$DOTFILES_ROOT/$_f" ]; then
@@ -852,9 +852,9 @@ if grep -Fq 'sync-shutdown.log' "$DOTFILES_ROOT/bin/.local/bin/sync-shutdown" &&
 else
   bad "sync-shutdown log file wiring or README recipe missing"
 fi
-if grep -Fq 'cmd_changed' "$DOTFILES_ROOT/bin/.local/bin/bak" && \
-  grep -Fq 'cmd_pending_bytes' "$DOTFILES_ROOT/bin/.local/bin/bak" && \
-  grep -Fq 'cmd_shutdown_push' "$DOTFILES_ROOT/bin/.local/bin/bak"; then
+if grep -Fq 'cmd_changed' "$DOTFILES_ROOT/bin/.local/bin/bak-sh" && \
+  grep -Fq 'cmd_pending_bytes' "$DOTFILES_ROOT/bin/.local/bin/bak-sh" && \
+  grep -Fq 'cmd_shutdown_push' "$DOTFILES_ROOT/bin/.local/bin/bak-sh"; then
   ok "bak has changed/pending-bytes/shutdown-push"
 else
   bad "bak missing changed/pending-bytes/shutdown-push helpers"
@@ -888,7 +888,7 @@ if [ -f "$DOTFILES_ROOT/bin/.local/bin/boot-history-push" ]; then
   sh -n "$DOTFILES_ROOT/bin/.local/bin/boot-history-push" 2>/dev/null && ok "boot-history-push (syntax)" || \
     bad "syntax error: boot-history-push"
 fi
-if grep -Fq 'history_browse_run' "$DOTFILES_ROOT/bin/.local/bin/bak"; then
+if grep -Fq 'history_browse_run' "$DOTFILES_ROOT/bin/.local/bin/bak-sh"; then
   ok "bak wires history-browse-push after browse-push"
 else
   bad "bak missing history_browse_run hook"

@@ -3,7 +3,7 @@
 
 # Run on the guest. Prints the names of anything that could push. `[b]ak push` cannot match the shell that carries
 # this very command line (that text contains the literal "[b]ak push", which the regex [b]ak push does not match).
-A2Z_PUSH_CHECK='for u in bak-push.timer bak-shutdown-push.service; do systemctl --user is-enabled --quiet "$u" 2>/dev/null && printf "%s " "$u"; done; pgrep -f "[b]ak push" >/dev/null 2>&1 && printf "bak-push-running"; true'
+A2Z_PUSH_CHECK='for u in bak-push.timer bak-shutdown-push.service; do systemctl --user is-enabled --quiet "$u" 2>/dev/null && printf "%s " "$u"; done; pgrep -f "[b]ak(-sh)? push" >/dev/null 2>&1 && printf "bak-push-running"; true'
 
 # a2z_verdict: needs T1 T1MAX T2 TEST_RC PAR_RC PUSH ST (guest-status.sh output); optional A2Z_ALLOW_FAILED (default empty).
 # Sets VERDICT=PASS|FAIL and WHY. PASS needs: tier 1 in time, tier2 done, NO failed= module (except the allow list),
